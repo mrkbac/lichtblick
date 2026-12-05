@@ -133,7 +133,7 @@ export function capText(text: string): string {
     : text;
 }
 
-const round = (n: number) => Math.round(n * 1000) / 1000;
+export const round = (n: number): number => Math.round(n * 1000) / 1000;
 
 const REMOTE_SOURCE = "remote-file";
 
@@ -210,6 +210,14 @@ export function numberArg(input: Record<string, unknown>, key: string): number |
     return undefined;
   }
   if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${key} must be a number`);
+  }
+  return value;
+}
+
+export function requiredNumber(input: Record<string, unknown>, key: string): number {
+  const value = numberArg(input, key);
+  if (value == undefined) {
     throw new Error(`${key} must be a number`);
   }
   return value;
@@ -516,7 +524,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
     },
     run: async (input, signal) => {
       const parsed = parsePath(stringArg(input, "path"));
-      const time = numberArg(input, "time_s") ?? 0;
+      const time = requiredNumber(input, "time_s");
       const event = await getPipeline().getMessageAtTime(parsed.topicName, abs(time), signal);
       if (!event) {
         return "No message at or before that time (or this source can't look one up).";
@@ -611,7 +619,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       if (!seekPlayback) {
         throw new Error("This data source can't seek");
       }
-      const time = numberArg(input, "time_s") ?? 0;
+      const time = requiredNumber(input, "time_s");
       seekPlayback(abs(time));
       return `Playhead at ${time} s`;
     },
@@ -628,13 +636,16 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       additionalProperties: false,
     },
     run: async (input) => {
+      if (typeof input.playing !== "boolean") {
+        throw new Error("playing must be true or false");
+      }
       const { startPlayback, pausePlayback } = getPipeline();
-      const action = input.playing === true ? startPlayback : pausePlayback;
+      const action = input.playing ? startPlayback : pausePlayback;
       if (!action) {
         throw new Error("This data source has no playback controls");
       }
       action();
-      return input.playing === true ? "Playing" : "Paused";
+      return input.playing ? "Playing" : "Paused";
     },
   };
 

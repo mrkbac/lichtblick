@@ -626,6 +626,68 @@ describe("streaming", () => {
     });
   });
 
+  it("reads tool calls whose indices don't start at 0", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        streamed([
+          { choices: [{ delta: { content: "Let me check." } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [{ index: 1, id: "a", function: { name: "echo", arguments: "{}" } }],
+                },
+              },
+            ],
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(streamed([{ choices: [{ delta: { content: "done" } }] }]));
+    const history: ChatMessage[][] = [];
+    await runOpenRouter({
+      apiKey: "test",
+      model: "test",
+      vision: false,
+      zdrOnly: false,
+      tools: [echo],
+      history: [{ role: "user", content: "hi" }],
+      signal: new AbortController().signal,
+      onHistory: (h) => history.push(h),
+    });
+    expect(history.at(-1)![1]).toMatchObject({ tool_calls: [{ id: "a" }] });
+    expect(history.at(-1)!.at(-1)).toMatchObject({ role: "assistant", content: "done" });
+  });
+
+  it("keeps what was said but no half-streamed tool call when the stream fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      streamed([
+        { choices: [{ delta: { content: "Checking" } }] },
+        {
+          choices: [{ delta: { tool_calls: [{ index: 0, id: "a", function: { name: "echo" } }] } }],
+        },
+        { error: { message: "Provider went away" }, choices: [] },
+      ]),
+    );
+    const history: ChatMessage[][] = [];
+    await expect(
+      runOpenRouter({
+        apiKey: "test",
+        model: "test",
+        vision: false,
+        zdrOnly: false,
+        tools: [echo],
+        history: [{ role: "user", content: "hi" }],
+        signal: new AbortController().signal,
+        onHistory: (h) => history.push(h),
+      }),
+    ).rejects.toThrow("Provider went away");
+    // What was said stays, whether or not a frame showed it; the cut-off call goes.
+    expect(history.at(-1)).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "Checking", at: expect.any(Number) },
+    ]);
+  });
+
   it("fails with the provider's error sent mid-stream", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       streamed([

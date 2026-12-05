@@ -4,7 +4,7 @@ import { pushAll } from "@lichtblick/den/collection";
 import { createKeyValueStore } from "@lichtblick/suite-base/util/idbKeyValueStore";
 
 import { chatMarkdown } from "./ChatMenu";
-import { ChatMessage, Usage } from "./openrouter";
+import { ChatMessage, isQuestion, Usage } from "./openrouter";
 
 /** A conversation kept in this browser, so it can be read again or continued later. */
 export type SavedChat = {
@@ -73,9 +73,7 @@ export function threadFrom(
   messages: ChatMessage[],
   usage: Record<number, Usage> = {},
 ): Thread | undefined {
-  const starts = messages.flatMap((message, i) =>
-    i === 0 || (message.role === "user" && typeof message.content === "string") ? [i] : [],
-  );
+  const starts = messages.flatMap((message, i) => (i === 0 || isQuestion(message) ? [i] : []));
   let thread: Thread | undefined;
   for (let k = starts.length - 1; k >= 0; k--) {
     const start = starts[k]!;

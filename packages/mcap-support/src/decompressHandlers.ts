@@ -11,7 +11,11 @@ import { loadZstdDecompress } from "./zstd";
 
 let handlersPromise: Promise<McapTypes.DecompressHandlers> | undefined;
 export async function loadDecompressHandlers(): Promise<McapTypes.DecompressHandlers> {
-  return await (handlersPromise ??= _loadDecompressHandlers());
+  // A failed load (a chunk that didn't arrive) is tried again on the next call.
+  return await (handlersPromise ??= _loadDecompressHandlers().catch((error: unknown) => {
+    handlersPromise = undefined;
+    throw error;
+  }));
 }
 
 // eslint-disable-next-line no-underscore-dangle

@@ -650,6 +650,19 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     },
   };
 
+  /**
+   * The script a write replaces: the one named by id, or the one of the same name. Writing a
+   * script of the same name again is a fix of it, not a second script whose topic clashes.
+   */
+  const scriptIdFor = (input: Record<string, unknown>) => {
+    const scripts = actions.getCurrentLayoutState().selectedLayout?.data?.userNodes ?? {};
+    const name = stringArg(input, "name");
+    return (
+      optionalString(input, "script_id") ??
+      Object.entries(scripts).find(([, script]) => script.name === name)?.[0]
+    );
+  };
+
   const writeUserScript: AgentTool = {
     name: "write_user_script",
     description: `Create or replace a user script: TypeScript that turns messages of input topics into a new topic, computed live in the app. Format:
@@ -676,7 +689,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       additionalProperties: false,
     },
     confirm: (input) => ({
-      summary: `${input.script_id == undefined ? "Create" : "Replace"} the user script "${stringArg(input, "name")}"`,
+      summary: `${scriptIdFor(input) == undefined ? "Create" : "Replace"} the user script "${stringArg(input, "name")}"`,
       detail: stringArg(input, "source_code"),
       // A script runs code: the user reads each one before it does.
       ask: true,
@@ -686,12 +699,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       const sourceCode = stringArg(input, "source_code");
       const layout = actions.getCurrentLayoutState().selectedLayout;
       const scripts = layout?.data?.userNodes ?? {};
-      // Writing a script of the same name again is a fix of it, not a second script whose output
-      // topic clashes with the first one's.
-      const id =
-        optionalString(input, "script_id") ??
-        Object.entries(scripts).find(([, script]) => script.name === name)?.[0] ??
-        randomUUID();
+      const id = scriptIdFor(input) ?? randomUUID();
       // The user approved this code in the agent's prompt, so it needn't ask again.
       const trusted =
         layout != undefined &&

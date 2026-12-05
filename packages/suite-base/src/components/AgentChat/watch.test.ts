@@ -88,6 +88,8 @@ describe("watch conditions", () => {
 
   it("refuses modifiers it would not apply", () => {
     expect(() => watch({ path: "/a.x.@derivative" })).toThrow("modifiers");
+    expect(() => watch({ path: "/a{id==$robot}.x" })).toThrow("$variables");
+    expect(() => watch({ path: "/a.list[$i].x" })).toThrow("$variables");
   });
 
   it("ignores messages from before the watch was set", () => {

@@ -24,16 +24,13 @@ import { useTranslation } from "react-i18next";
 import { useWorkspaceActions } from "@lichtblick/suite-base/context/Workspace/useWorkspaceActions";
 import clipboard from "@lichtblick/suite-base/util/clipboard";
 
-import { ChatMessage } from "./openrouter";
-
-const ACTIVITY_URL = "https://openrouter.ai/activity";
-const CREDITS_URL = "https://openrouter.ai/settings/credits";
+import { ACTIVITY_URL, ChatMessage, CREDITS_URL, isQuestion } from "./openrouter";
 
 /** The conversation as Markdown, questions and answers only, to paste into notes or a ticket. */
 export function chatMarkdown(history: readonly ChatMessage[]): string {
   return history
     .flatMap((message) => {
-      if (message.role === "user" && typeof message.content === "string") {
+      if (isQuestion(message)) {
         return [`**You:** ${message.content}`];
       }
       if (message.role === "assistant" && message.content != undefined && message.content !== "") {

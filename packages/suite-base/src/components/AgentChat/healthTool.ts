@@ -11,7 +11,7 @@ import {
 } from "@lichtblick/suite-base/panels/DataSourceInfo/inspection";
 import { isRecordingSource, PLAYER_CAPABILITIES } from "@lichtblick/suite-base/players/constants";
 
-import { AgentTool, capText } from "./tools";
+import { AgentTool, capText, round, stringList } from "./tools";
 
 /** A gap this many median intervals long is worth reporting. */
 const GAP_FACTOR = 3;
@@ -19,8 +19,6 @@ const GAP_FACTOR = 3;
 const DROP_SHARE = 0.5;
 /** Starting or ending this many seconds apart from the recording is worth reporting. */
 const EDGE_S = 1;
-
-const round = (n: number) => Math.round(n * 1000) / 1000;
 
 /**
  * What stands out in a recording's timing, per topic: no messages, late starts and early ends,
@@ -160,9 +158,10 @@ export function createHealthTool(getPipeline: () => MessagePipelineContext): Age
       if (live && data.liveStats?.historyMessages === 0) {
         throw new Error("This live source has kept no messages yet.");
       }
-      const names = Array.isArray(input.topics)
-        ? input.topics.filter((name): name is string => typeof name === "string")
-        : sortedTopics.map((topic) => topic.name);
+      const names =
+        input.topics == undefined
+          ? sortedTopics.map((topic) => topic.name)
+          : stringList(input, "topics");
       const unknown = names.filter((name) => !sortedTopics.some((topic) => topic.name === name));
       if (unknown.length > 0) {
         throw new Error(`Unknown topics: ${unknown.join(", ")}`);

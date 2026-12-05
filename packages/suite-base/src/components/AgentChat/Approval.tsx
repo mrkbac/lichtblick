@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Button, Typography } from "@mui/material";
-import { ReactElement, useMemo, useState } from "react";
+import { ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { makeStyles } from "tss-react/mui";
 
@@ -107,6 +107,14 @@ const useStyles = makeStyles()((theme) => ({
 export function ApprovalCard({ pending }: { pending: PendingApproval }): ReactElement {
   const { t } = useTranslation("agentChat");
   const { classes } = useStyles();
+  const allowRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Not while the user types a follow-up: their next Enter would allow what they haven't read.
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
+      allowRef.current?.focus();
+    }
+  }, []);
   return (
     <div className={classes.card} role="alertdialog" aria-label={pending.summary}>
       <Typography variant="body2" className={classes.summary}>
@@ -117,7 +125,7 @@ export function ApprovalCard({ pending }: { pending: PendingApproval }): ReactEl
         <Button
           size="small"
           variant="contained"
-          autoFocus
+          ref={allowRef}
           onClick={() => {
             pending.decide("allow");
           }}

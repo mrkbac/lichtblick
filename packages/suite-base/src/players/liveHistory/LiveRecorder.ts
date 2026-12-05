@@ -94,7 +94,16 @@ export class LiveRecorder {
     if (this.#failed) {
       return;
     }
-    if (this.#behind || this.#backlogBytes + data.byteLength > MAX_BACKLOG_BYTES) {
+    // A channel's first message is kept while behind: latched topics (static transforms, a robot
+    // description) arrive once, right after subscribing, while the writer may still be starting.
+    // Up to twice the cap, so many new channels can't grow the backlog without bound.
+    const firstOfChannel =
+      !this.#channelKeys.has(channel) &&
+      this.#backlogBytes + data.byteLength <= 2 * MAX_BACKLOG_BYTES;
+    if (
+      !firstOfChannel &&
+      (this.#behind || this.#backlogBytes + data.byteLength > MAX_BACKLOG_BYTES)
+    ) {
       if (this.#backlogBytes > MAX_BACKLOG_BYTES / 2) {
         if (!this.#behind) {
           this.#behind = true;

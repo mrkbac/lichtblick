@@ -402,6 +402,8 @@ export function Composer({
           setDragging(false);
           if (attach(event.dataTransfer.files)) {
             event.preventDefault();
+            // Handled: the document's drop listener would call an image an unsupported file.
+            event.stopPropagation();
           }
         }}
       >
