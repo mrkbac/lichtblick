@@ -24,6 +24,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { makeStyles } from "tss-react/mui";
 
+import { useLatest } from "@lichtblick/hooks";
 import Logger from "@lichtblick/log";
 import {
   MessagePipelineContext,
@@ -62,7 +63,7 @@ import {
 } from "./chatStore";
 import { debugInfo } from "./debugInfo";
 import { Endpoint, isLocalEndpoint, parseEndpoints } from "./endpoints";
-import { addUsage, AuthError, ChatMessage, runOpenRouter } from "./openrouter";
+import { addUsage, AuthError, ChatMessage, isQuestion, runOpenRouter } from "./openrouter";
 import { emptyQueue, interrupt, takeNext } from "./queue";
 import {
   ENDPOINT_SETTING,
@@ -111,6 +112,42 @@ const useStyles = makeStyles()((theme) => ({
   chip: { alignSelf: "flex-start", maxWidth: "100%" },
 }));
 
+/** The agent's watches: their own component, since a fast topic changes them every frame. */
+function WatchChips(): ReactElement | undefined {
+  const { classes } = useStyles();
+  const { t } = useTranslation("agentChat");
+  const watches = useWatches((state) => state.watches);
+  if (watches.length === 0) {
+    return undefined;
+  }
+  return (
+    <Stack direction="row" flexWrap="wrap" gap={0.5} paddingX={1.5} paddingTop={0.5}>
+      {watches.map((watch) => (
+        <Chip
+          key={watch.id}
+          size="small"
+          variant="outlined"
+          color={watch.pending ? "warning" : "default"}
+          className={classes.chip}
+          label={`#${watch.id} ${describeWatch(watch)}`}
+          title={[
+            watch.repeat
+              ? t("watchRepeat", { seconds: watch.cooldownS, count: watch.fired })
+              : t("watchOnce"),
+            watch.pending ? t("watchMatches", { count: watch.pending.count }) : "",
+            watch.instruction,
+          ]
+            .filter(Boolean)
+            .join("\n")}
+          onDelete={() => {
+            cancelWatch(watch.id);
+          }}
+        />
+      ))}
+    </Stack>
+  );
+}
+
 export default function AgentChat(): ReactElement {
   const { t } = useTranslation("agentChat");
   const { classes } = useStyles();
@@ -140,19 +177,17 @@ export default function AgentChat(): ReactElement {
   const { allModels, model, setModel, credit, checkCredit, modelsError, reloadModels } =
     useAgentModel();
   const vision = endpoint ? endpoint.vision : (model?.vision ?? false);
+  // A server says its context only when the user set it in its settings.
+  const contextLimit = endpoint ? endpoint.contextTokens : model?.contextLength;
   const layoutActions = useCurrentLayoutActions();
   const agentTools = useAgentTools({ vision });
   const getPipeline = useMessagePipelineGetter();
-  const notifyRef = useRef(notify);
-  useEffect(() => {
-    notifyRef.current = notify;
-  }, [notify]);
+  const notifyRef = useLatest(notify);
   // Only the in-app chat can be woken by a watch, so browser agents (WebMCP) don't get these.
   const allTools = useMemo(
     () => [...agentTools, ...createWatchTools(getPipeline, () => notifyRef.current)],
-    [agentTools, getPipeline],
+    [agentTools, getPipeline, notifyRef],
   );
-  const watches = useWatches((state) => state.watches);
   // The layout before the agent's first change in the latest answer, to undo it all. Kept as data,
   // not a step number: the history drops its oldest steps, which shifts the numbers.
   const [undoTo, setUndoTo] = useState<LayoutData | undefined>();
@@ -446,27 +481,28 @@ export default function AgentChat(): ReactElement {
       void send(next.text);
     }
   }, [canSend, queue, running, send]);
-  // A watch that fired wakes the agent once it's idle, after anything the user queued.
-  const wake = useCallback(
+  // Stable while idle, so typing doesn't re-render every answer's markdown.
+  const ask = useCallback(
     (text: string) => {
       void send(text);
     },
     [send],
   );
-  useWatchRunner({ idle: !running && canSend && takeNext(queue) == undefined, onWake: wake });
+  // A watch that fired wakes the agent once it's idle, after anything the user queued.
+  useWatchRunner({ idle: !running && canSend && takeNext(queue) == undefined, onWake: ask });
   /** Send `text` at once: stops a running answer, keeping what it said, then asks it */
   const sendNow = (text: string) => {
     setQueue((queued) => interrupt(queued, text));
     abort?.abort();
   };
-  const components = useMarkdownComponents(
-    running
-      ? undefined
-      : (text) => {
-          void send(text);
-        },
-  );
+  const components = useMarkdownComponents(running ? undefined : ask);
 
+  // The context meter offers it mid-answer too: that answer must not land in the new chat.
+  const newChat = () => {
+    abort?.abort();
+    startChat();
+    setShowChats(false);
+  };
   const pickEndpoint = (picked: Endpoint) => {
     void setEndpointId(picked.id);
   };
@@ -498,17 +534,16 @@ export default function AgentChat(): ReactElement {
     );
   }
 
-  const questions = history.filter(
-    (m) => m.role === "user" && typeof m.content === "string",
-  ).length;
-  const lastMessage = history.at(-1);
+  const questions = history.filter(isQuestion).length;
+  // Nothing from the agent since the question yet: after a tool round its steps show the progress.
+  const awaitingReply = !history
+    .slice(history.findLastIndex(isQuestion))
+    .some((message) => message.role === "assistant");
   const suggestions = [t("suggestionOverview"), t("suggestionFastest"), t("suggestionErrors")];
-  const lastQuestion = history.findLast(
-    (message): message is ChatMessage & { content: string } =>
-      message.role === "user" && typeof message.content === "string",
-  )?.content;
+  const lastQuestion = history.findLast(isQuestion)?.content;
   // How full the context is, from the latest question's last request.
-  const latestUsage = Object.entries(usage).sort(([a], [b]) => Number(b) - Number(a))[0]?.[1];
+  // Integer keys enumerate in ascending order.
+  const latestUsage = Object.values(usage).at(-1);
   const contextTokens = latestUsage?.contextTokens;
 
   return (
@@ -539,10 +574,7 @@ export default function AgentChat(): ReactElement {
               size="small"
               aria-label={t("newChat")}
               disabled={running || (history.length === 0 && !showChats)}
-              onClick={() => {
-                startChat();
-                setShowChats(false);
-              }}
+              onClick={newChat}
             >
               <AddCommentOutlinedIcon fontSize="small" />
             </IconButton>
@@ -665,7 +697,7 @@ export default function AgentChat(): ReactElement {
           />
           {pending && <ApprovalCard pending={pending} />}
           {/* Until the reply starts arriving; then the answer shows its own progress. */}
-          {running && !pending && lastMessage?.role === "user" && (
+          {running && !pending && awaitingReply && (
             <div className={classes.step} role="status">
               <CircularProgress size={12} color="inherit" className={classes.stepIcon} />
               <span>{t("thinking")}</span>
@@ -725,32 +757,7 @@ export default function AgentChat(): ReactElement {
           )}
         </ChatScroller>
       )}
-      {watches.length > 0 && (
-        <Stack direction="row" flexWrap="wrap" gap={0.5} paddingX={1.5} paddingTop={0.5}>
-          {watches.map((watch) => (
-            <Chip
-              key={watch.id}
-              size="small"
-              variant="outlined"
-              color={watch.pending ? "warning" : "default"}
-              className={classes.chip}
-              label={`#${watch.id} ${describeWatch(watch)}`}
-              title={[
-                watch.repeat
-                  ? t("watchRepeat", { seconds: watch.cooldownS, count: watch.fired })
-                  : t("watchOnce"),
-                watch.pending ? t("watchMatches", { count: watch.pending.count }) : "",
-                watch.instruction,
-              ]
-                .filter(Boolean)
-                .join("\n")}
-              onDelete={() => {
-                cancelWatch(watch.id);
-              }}
-            />
-          ))}
-        </Stack>
-      )}
+      <WatchChips />
       <Composer
         draft={draft}
         onDraftChange={setDraft}
@@ -787,14 +794,11 @@ export default function AgentChat(): ReactElement {
         images={vision ? images : []}
         onImagesChange={vision ? setImages : undefined}
         context={
-          contextTokens != undefined && endpoint == undefined && model != undefined
-            ? { used: contextTokens, limit: model.contextLength }
+          contextTokens != undefined && contextLimit != undefined
+            ? { used: contextTokens, limit: contextLimit }
             : undefined
         }
-        onNewChat={() => {
-          startChat();
-          setShowChats(false);
-        }}
+        onNewChat={newChat}
       />
     </Stack>
   );

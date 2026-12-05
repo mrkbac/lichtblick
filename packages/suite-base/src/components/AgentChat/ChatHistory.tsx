@@ -60,7 +60,7 @@ import { getAllPanelIds, showPanel } from "@lichtblick/suite-base/util/tabLayout
 import { fontMonospace } from "@lichtblick/theme";
 
 import { Clip } from "./Clip";
-import { ChatMessage, ToolCall, Usage } from "./openrouter";
+import { ChatMessage, isQuestion, ToolCall, Usage } from "./openrouter";
 
 const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 const blink = keyframes({ "50%": { opacity: 0 } });
@@ -972,11 +972,6 @@ export function ChatScroller({
       )}
     </div>
   );
-}
-
-/** Whether a message is a question the user typed */
-function isQuestion(message: ChatMessage | undefined): boolean {
-  return message?.role === "user" && typeof message.content === "string";
 }
 
 /** Each question with the messages answering it, as index ranges; anything before the first too. */

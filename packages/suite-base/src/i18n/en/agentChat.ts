@@ -196,6 +196,11 @@ export const agentChat = {
   serverMaxTokens: "Max answer tokens",
   serverMaxTokensHelp:
     "Most tokens one answer may use, thinking included. Empty means {{default}}. Lower it if the server's context is smaller.",
+  serverContext: "Context window (tokens)",
+  serverContextHelp:
+    "How many tokens the server keeps in context, for the meter under the input. Ollama uses 4096 or less unless OLLAMA_CONTEXT_LENGTH or num_ctx raises it.",
+  serverContextSmall:
+    "Too small for the agent: its instructions and tools alone take about 7000 tokens, and answers need room for data. Raise the server's context to at least {{min}}.",
   serverPrivacy:
     "Requests go straight from this browser to the server. The key is kept in this browser until you remove the server.",
   save: "Save",

@@ -376,7 +376,8 @@ describe("changing panels through their settings", () => {
       panel_id: "3D!c",
       changes: [
         { path: ["layers", "g1", "position"], value: [1, 2, 0] },
-        { path: ["layers", "g1", "size"], value: 4 },
+        // As text, the way the schema asks for it
+        { path: ["layers", "g1", "size"], value: "4" },
       ],
     });
     // Both changes land: each goes through the tree drawn after the one before.

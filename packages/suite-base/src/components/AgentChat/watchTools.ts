@@ -3,7 +3,14 @@
 import { MessagePipelineContext } from "@lichtblick/suite-base/components/MessagePipeline";
 
 import { alertUser } from "./agentStatus";
-import { AgentTool, numberArg, optionalString, stringArg } from "./tools";
+import {
+  AgentTool,
+  numberArg,
+  optionalString,
+  parseJsonText,
+  requiredNumber,
+  stringArg,
+} from "./tools";
 import {
   addWatch,
   cancelWatch,
@@ -22,19 +29,19 @@ function compareArg(input: Record<string, unknown>): Compare | undefined {
   if (!(COMPARE_OPS as readonly string[]).includes(op)) {
     throw new Error(`op must be one of ${COMPARE_OPS.join(" ")}`);
   }
-  const { value } = input;
-  if (typeof value !== "number" && typeof value !== "string" && typeof value !== "boolean") {
-    throw new Error("value must be a number, string or boolean when op is set");
-  }
-  return { op: op as Compare["op"], value };
+  return { op: op as Compare["op"], value: compareValue(input.value) };
 }
 
-function idArg(input: Record<string, unknown>): number {
-  const id = numberArg(input, "id");
-  if (id == undefined) {
-    throw new Error("id must be a number");
+/** The schema asks for text; numbers and true/false in it compare as such. */
+function compareValue(value: unknown): Compare["value"] {
+  const parsed = parseJsonText(value);
+  if (typeof parsed === "number" || typeof parsed === "boolean" || typeof parsed === "string") {
+    return parsed;
   }
-  return id;
+  if (typeof value !== "string") {
+    throw new Error("value must be set when op is set");
+  }
+  return value;
 }
 
 /** Tools to watch incoming data and wake the agent when a condition comes true, and to alert. */
@@ -57,7 +64,11 @@ export function createWatchTools(
       properties: {
         path: { type: "string" },
         op: { type: "string", enum: [...COMPARE_OPS] },
-        value: { type: ["number", "string", "boolean"] },
+        // One plain type: Gemini and some local servers reject a list of types.
+        value: {
+          type: "string",
+          description: 'What op compares with: a number ("2.5"), true/false, or text',
+        },
         repeat: { type: "boolean" },
         cooldown_s: { type: "number" },
         instruction: {
@@ -127,7 +138,7 @@ export function createWatchTools(
       additionalProperties: false,
     },
     run: async (input) => {
-      const id = idArg(input);
+      const id = requiredNumber(input, "id");
       return cancelWatch(id) ? `Watch #${id} cancelled.` : `No watch #${id}.`;
     },
   };

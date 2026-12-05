@@ -9,6 +9,7 @@ import {
   addTransformState,
   EMPTY_TRANSFORM_STATE,
 } from "@lichtblick/suite-base/panels/TransformTree/tree";
+import { PLAYER_CAPABILITIES } from "@lichtblick/suite-base/players/constants";
 import { MessageEvent } from "@lichtblick/suite-base/players/types";
 
 import { createTfTools } from "./tfTool";
@@ -87,6 +88,7 @@ describe("describeTfTree", () => {
     expect(text).toContain("cycle: a -> b -> a");
     // 0tail hangs off the loop and is visited first: it isn't part of the cycle.
     expect(text).toContain("cycle: x1 -> x2 -> c -> x1");
+    expect(text.match(/cycle:/g)).toHaveLength(2);
     expect(text).not.toContain("0tail ->");
     expect(text).toContain("Dynamic topics read over the last 10 s");
     // base is in the tree, so only camera is unconnected.
@@ -186,6 +188,7 @@ describe("tf tools", () => {
     );
     const pipeline = {
       playerState: {
+        capabilities: [PLAYER_CAPABILITIES.playbackControl],
         activeData: {
           startTime: { sec: 0, nsec: 0 },
           endTime: { sec: 20, nsec: 0 },

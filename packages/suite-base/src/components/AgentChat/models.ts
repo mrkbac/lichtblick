@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { API } from "./openrouter";
+
 /** A model the agent can use: one that OpenRouter says supports tool calls. */
 export type ModelInfo = {
   id: string;
@@ -79,12 +81,12 @@ export function toModelInfo(m: ApiModel, zdr = new Set<string>()): ModelInfo {
  */
 export async function listToolModels(): Promise<ModelInfo[]> {
   const [models, zdrEndpoints] = await Promise.all([
-    getData<ApiModel>("https://openrouter.ai/api/v1/models?supported_parameters=tools"),
+    getData<ApiModel>(`${API}/models?supported_parameters=tools`),
     // Every endpoint whose provider keeps no prompts, for accounts that allow only those.
     // Optional: without it the list still loads, just with no model marked as keeping no data.
-    getData<{ model_id: string; supported_parameters?: string[] }>(
-      "https://openrouter.ai/api/v1/endpoints/zdr",
-    ).catch(() => []),
+    getData<{ model_id: string; supported_parameters?: string[] }>(`${API}/endpoints/zdr`).catch(
+      () => [],
+    ),
   ]);
   const zdr = new Set(
     zdrEndpoints

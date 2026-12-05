@@ -249,6 +249,11 @@ export async function recordClip(
     onStart();
     const timer = setTimeout(stop, durationMs);
     signal.addEventListener("abort", stop, { once: true });
+    // A Stop during video.play() came before the listener; TypeScript keeps the earlier narrowing.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (signal.aborted) {
+      stop();
+    }
     await stopped;
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
