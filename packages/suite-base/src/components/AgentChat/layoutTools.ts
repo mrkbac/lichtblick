@@ -18,6 +18,7 @@ import { CurrentLayoutActions } from "@lichtblick/suite-base/context/CurrentLayo
 import { LayoutData } from "@lichtblick/suite-base/context/CurrentLayoutContext/actions";
 import { PanelCatalog, PanelInfo } from "@lichtblick/suite-base/context/PanelCatalogContext";
 import { Diagnostic } from "@lichtblick/suite-base/players/UserScriptPlayer/types";
+import { ILayoutManager } from "@lichtblick/suite-base/services/ILayoutManager";
 import {
   clearPanelDrop,
   dropOnFirstAcceptingPanel,
@@ -74,6 +75,8 @@ export type LayoutToolDeps = {
   getPipeline: () => MessagePipelineContext;
   /** Calls `fn` on every change of the pipeline's state until the returned function is called */
   subscribePipeline: (fn: (state: MessagePipelineContext) => void) => () => void;
+  /** Tells whether the open layout's scripts need the user's approval to run */
+  layoutManager: Pick<ILayoutManager, "getLayout">;
   /** Compile errors and warnings of a user script, once the script player has compiled it */
   getScriptDiagnostics: (scriptId: string) => readonly Diagnostic[] | undefined;
   /** The model takes images: offer screenshots of panels */
@@ -89,6 +92,19 @@ const MAX_CLIP_S = 30;
 const DEFAULT_CLIP_S = 5;
 /** How long record_clip waits for the panels made for it to load */
 const CLIP_PANELS_WAIT_MS = 10_000;
+
+/**
+ * Settings buttons whose effect Undo can't take back: they clear saved data, overwrite the
+ * clipboard, play an alert or open a browser prompt. The user approves each press.
+ */
+const IRREVERSIBLE_SETTING_ACTIONS = new Set([
+  "forget-saved",
+  "copy-urdf",
+  "copy-yaml",
+  "copy-static-transform-publisher",
+  "test-alert",
+  "request-notification-permission",
+]);
 
 /** How long write_user_script waits for the script to compile before answering */
 const COMPILE_WAIT_MS = 5_000;
@@ -695,7 +711,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       // The user approved this code in the agent's prompt, so it needn't ask again.
       const trusted =
         layout != undefined &&
-        (await trustApprovedScriptEdit(layout.id, scripts, {
+        (await trustApprovedScriptEdit(deps.layoutManager, layout.id, scripts, {
           ...scripts,
           [id]: { name, sourceCode },
         }));
@@ -907,6 +923,32 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
     },
   };
 
+  /** The settings button that run_setting_action's input names, by id or label */
+  const settingButton = (input: Record<string, unknown>) => {
+    const id = panelArg(input, "panel_id");
+    const path = stringList(input, "path");
+    const wanted = stringArg(input, "action");
+    const tree = treeOf(id);
+    const row = settingsRow(tree.nodes, path);
+    if (row?.kind !== "node") {
+      throw new Error(
+        `${panelTitle(id)} has no settings row ${JSON.stringify(path)} with buttons. get_panel_settings lists them.`,
+      );
+    }
+    const buttons = nodeActions(row.node);
+    const action = buttons.find(
+      (button) =>
+        button.id === wanted || button.label.toLowerCase() === wanted.trim().toLowerCase(),
+    );
+    if (!action) {
+      const list = buttons.map((button) => `"${button.id}" (${button.label})`).join(", ");
+      throw new Error(
+        `${JSON.stringify(path)} has no button ${JSON.stringify(wanted)}; ${list === "" ? "it has none" : `its buttons: ${list}`}.`,
+      );
+    }
+    return { id, path, tree, action };
+  };
+
   const runSettingAction: AgentTool = {
     name: "run_setting_action",
     description:
@@ -925,31 +967,22 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       required: ["panel_id", "path", "action"],
       additionalProperties: false,
     },
-    confirm: (input) => ({
-      summary: `Press "${optionalString(input, "action") ?? ""}" in the settings of ${panelTitle(stringArg(input, "panel_id"))}`,
-    }),
+    confirm: (input) => {
+      const wanted = optionalString(input, "action") ?? "";
+      let id = wanted;
+      try {
+        id = settingButton(input).action.id;
+      } catch {
+        // run reports the missing button; the asked-for id decides whether to ask.
+      }
+      return {
+        summary: `Press "${wanted}" in the settings of ${panelTitle(stringArg(input, "panel_id"))}`,
+        // Undo takes back layout changes, not what these buttons do outside the layout.
+        ...(IRREVERSIBLE_SETTING_ACTIONS.has(id) && { ask: true }),
+      };
+    },
     run: async (input, signal) => {
-      const id = panelArg(input, "panel_id");
-      const path = stringList(input, "path");
-      const wanted = stringArg(input, "action");
-      const tree = treeOf(id);
-      const row = settingsRow(tree.nodes, path);
-      if (row?.kind !== "node") {
-        throw new Error(
-          `${panelTitle(id)} has no settings row ${JSON.stringify(path)} with buttons. get_panel_settings lists them.`,
-        );
-      }
-      const buttons = nodeActions(row.node);
-      const action = buttons.find(
-        (button) =>
-          button.id === wanted || button.label.toLowerCase() === wanted.trim().toLowerCase(),
-      );
-      if (!action) {
-        const list = buttons.map((button) => `"${button.id}" (${button.label})`).join(", ");
-        throw new Error(
-          `${JSON.stringify(path)} has no button ${JSON.stringify(wanted)}; ${list === "" ? "it has none" : `its buttons: ${list}`}.`,
-        );
-      }
+      const { id, path, tree, action } = settingButton(input);
       const before = settingsTreeLines(tree.nodes);
       tree.actionHandler({ action: "perform-node-action", payload: { id: action.id, path } });
       const after = await settledTree(() => deps.getSettingsTree(id), tree, signal);

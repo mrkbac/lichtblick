@@ -14,7 +14,8 @@ import { useTranslation } from "react-i18next";
 
 import Logger from "@lichtblick/log";
 import { useLayoutManager } from "@lichtblick/suite-base/context/LayoutManagerContext";
-import { layoutIsShared } from "@lichtblick/suite-base/services/ILayoutStorage";
+import { ILayoutManager } from "@lichtblick/suite-base/services/ILayoutManager";
+import { Layout, layoutIsShared } from "@lichtblick/suite-base/services/ILayoutStorage";
 import { UserScripts } from "@lichtblick/suite-base/types/panels";
 
 const log = Logger.getLogger(__filename);
@@ -72,17 +73,33 @@ async function approve(layoutId: string, scripts: string): Promise<void> {
   }
 }
 
+/** Why a layout's scripts need approval before they run, or undefined when they don't. */
+function trustSource(layout: Layout | undefined): "shared" | "imported" | undefined {
+  if (layout == undefined) {
+    return undefined;
+  }
+  if (layoutIsShared(layout)) {
+    return "shared";
+  }
+  return layout.untrusted === true ? "imported" : undefined;
+}
+
 /**
  * Trust scripts the user approved in another way (the agent's approval prompt), so they run
  * without the dialog. Only when the layout's scripts were trusted before (or there were none):
  * approving one new script must not also approve imported scripts the user never saw.
+ * Layouts whose scripts need no approval (the user's own) are always trusted.
  * Call it before the scripts change. Returns whether the new scripts are trusted.
  */
 export async function trustApprovedScriptEdit(
+  layoutManager: Pick<ILayoutManager, "getLayout">,
   layoutId: string,
   before: UserScripts,
   after: UserScripts,
 ): Promise<boolean> {
+  if (trustSource(await layoutManager.getLayout(layoutId as never)) == undefined) {
+    return true;
+  }
   const trusted =
     Object.keys(before).length === 0 || (await isApproved(layoutId, canonical(before)));
   if (trusted) {
@@ -131,17 +148,7 @@ export function useTrustedUserScripts({
     const controller = new AbortController();
     void layoutManager.getLayout(layoutId as never).then((layout) => {
       if (!controller.signal.aborted) {
-        setLayoutInfo({
-          id: layoutId,
-          source:
-            layout == undefined
-              ? undefined
-              : layoutIsShared(layout)
-                ? "shared"
-                : layout.untrusted === true
-                  ? "imported"
-                  : undefined,
-        });
+        setLayoutInfo({ id: layoutId, source: trustSource(layout) });
       }
     });
     return () => {

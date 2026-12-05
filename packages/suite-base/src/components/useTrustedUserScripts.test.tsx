@@ -133,11 +133,29 @@ describe("trustApprovedScriptEdit", () => {
     localStorage.clear();
   });
 
+  const manager = (layout: Partial<Layout>) => ({
+    getLayout: async () => ({ permission: "CREATOR_WRITE", ...layout }) as Layout,
+  });
+
   it("trusts an approved edit only when the scripts before were trusted", async () => {
+    const imported = manager({ untrusted: true });
     // Untrusted imported scripts stay untrusted, even with an approved script added.
-    await expect(trustApprovedScriptEdit("layout-1", scripts, changed)).resolves.toBe(false);
+    await expect(trustApprovedScriptEdit(imported, "layout-1", scripts, changed)).resolves.toBe(
+      false,
+    );
     // A layout without scripts gets the approved one, and later approved edits build on it.
-    await expect(trustApprovedScriptEdit("layout-1", {}, scripts)).resolves.toBe(true);
-    await expect(trustApprovedScriptEdit("layout-1", scripts, changed)).resolves.toBe(true);
+    await expect(trustApprovedScriptEdit(imported, "layout-1", {}, scripts)).resolves.toBe(true);
+    await expect(trustApprovedScriptEdit(imported, "layout-1", scripts, changed)).resolves.toBe(
+      true,
+    );
+  });
+
+  it("trusts edits to the user's own layout, whose scripts run without approval", async () => {
+    await expect(trustApprovedScriptEdit(manager({}), "layout-1", scripts, changed)).resolves.toBe(
+      true,
+    );
+    await expect(
+      trustApprovedScriptEdit(manager({ permission: "ORG_WRITE" }), "layout-1", scripts, changed),
+    ).resolves.toBe(false);
   });
 });

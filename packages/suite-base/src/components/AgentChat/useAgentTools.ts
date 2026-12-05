@@ -11,6 +11,7 @@ import {
   useCurrentLayoutActions,
   useSelectedPanels,
 } from "@lichtblick/suite-base/context/CurrentLayoutContext";
+import { useLayoutManager } from "@lichtblick/suite-base/context/LayoutManagerContext";
 import { usePanelCatalog } from "@lichtblick/suite-base/context/PanelCatalogContext";
 import { PanelStateContext } from "@lichtblick/suite-base/context/PanelStateContext";
 import { useUserScriptState } from "@lichtblick/suite-base/context/UserScriptStateContext";
@@ -27,6 +28,7 @@ export function useAgentTools({ vision }: { vision: boolean }): AgentTool[] {
   const subscribePipeline = useMessagePipelineSubscribe();
   const layoutActions = useCurrentLayoutActions();
   const panelCatalog = usePanelCatalog();
+  const layoutManager = useLayoutManager();
   const panelState = useContext(PanelStateContext);
   const { setSelectedPanelIds } = useSelectedPanels();
   const { openPanelSettings } = useWorkspaceActions();
@@ -45,6 +47,7 @@ export function useAgentTools({ vision }: { vision: boolean }): AgentTool[] {
         panelCatalog,
         getPipeline,
         subscribePipeline,
+        layoutManager,
         getScriptDiagnostics: (id) => scriptStatesRef.current[id]?.diagnostics,
         vision,
         getSettingsTree: (id) => panelState?.getState().settingsTrees[id],
@@ -58,6 +61,7 @@ export function useAgentTools({ vision }: { vision: boolean }): AgentTool[] {
     [
       getPipeline,
       layoutActions,
+      layoutManager,
       openPanelSettings,
       panelCatalog,
       panelState,
