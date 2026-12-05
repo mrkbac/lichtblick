@@ -137,6 +137,25 @@ describe("layout tools", () => {
     );
   });
 
+  it("won't move a Tab or Stack panel into its own tabs", async () => {
+    const { actions, run } = setup({
+      ...data,
+      configById: {
+        ...data.configById,
+        "Tab!t": { activeTabIdx: 0, tabs: [{ title: "A", layout: { panels: ["Stack!s"] } }] },
+        "Stack!s": { tabs: [{ title: "", layout: { panels: ["Map!m"] } }] },
+      },
+      layout: { direction: "row", children: [{ panels: ["Plot!a"] }, { panels: ["Tab!t"] }] },
+    });
+    await expect(run("move_panel", { panel_id: "Tab!t", next_to: "Map!m" })).rejects.toThrow(
+      "inside Tab!t",
+    );
+    await expect(run("move_panel", { panel_id: "Tab!t", tab_id: "Stack!s" })).rejects.toThrow(
+      "inside Tab!t",
+    );
+    expect(actions.addPanel).not.toHaveBeenCalled();
+  });
+
   it("takes a panel id without its type, when only one panel has that suffix", async () => {
     const { actions, run, tools } = setup({
       ...data,
@@ -182,23 +201,56 @@ describe("layout tools", () => {
     expect(actions.addPanel).not.toHaveBeenCalled();
   });
 
-  it("reshapes tabs whose layouts are panel ids or splits", async () => {
+  it("reshapes tabs only into valid trees of the panels they hold now", async () => {
     const { actions, run } = setup({
       ...data,
       configById: {
         ...data.configById,
-        "Tab!t": { activeTabIdx: 0, tabs: [{ title: "A", layout: "Map!m" }] },
+        "Tab!t": {
+          activeTabIdx: 0,
+          tabs: [{ title: "A", layout: { panels: ["Map!m", "Map!n"] } }],
+        },
       },
       layout: { direction: "row", children: [{ panels: ["Plot!a"] }, { panels: ["Tab!t"] }] },
     });
     const tabs = [
-      { title: "A", layout: { first: "Map!m", second: "Map!n", direction: "row" } },
-      { title: "B", layout: "Map!o" },
+      { title: "A", layout: { direction: "row", children: [{ panels: ["Map!m"] }] } },
+      { title: "B", layout: { panels: ["Map!n"] } },
+      { title: "C" },
     ];
     await run("update_panel_config", { panel_id: "Tab!t", config: { tabs } });
     expect(actions.savePanelConfigs).toHaveBeenCalledWith({
       configs: [{ id: "Tab!t", config: { tabs } }],
     });
+    // The old string form would be dropped, and the Tab panel's panels with it.
+    await expect(
+      run("update_panel_config", {
+        panel_id: "Tab!t",
+        config: { tabs: [{ title: "A", layout: { first: "Map!m", second: "Map!n" } }] },
+      }),
+    ).rejects.toThrow("not a valid tree");
+    await expect(
+      run("update_panel_config", {
+        panel_id: "Tab!t",
+        config: { tabs: [{ title: "A", layout: { panels: ["Map!m", "Map!o"] } }] },
+      }),
+    ).rejects.toThrow("exactly these panels: Map!m, Map!n");
+    // get_layout cuts long lists; sending one back would lose what was cut.
+    await expect(
+      run("update_panel_config", {
+        panel_id: "Tab!t",
+        config: {
+          tabs: [{ title: "A", layout: { panels: ["Map!m", "Map!n", "…(2 more, 12 total)"] } }],
+        },
+      }),
+    ).rejects.toThrow("cut");
+    expect(actions.savePanelConfigs).toHaveBeenCalledTimes(1);
+    await expect(
+      run("update_panel_config", { panel_id: "Tab!t", config: { title: "abc…(523 chars)" } }),
+    ).rejects.toThrow("cut");
+    // A title that only looks like a cut is the user's own.
+    await run("update_panel_config", { panel_id: "Tab!t", config: { title: "…" } });
+    expect(actions.savePanelConfigs).toHaveBeenCalledTimes(2);
   });
 
   it("still changes a layout that already holds a panel twice", async () => {

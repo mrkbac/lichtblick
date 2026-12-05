@@ -33,7 +33,12 @@ import {
 } from "@lichtblick/suite-base/util/layout";
 import { getPanelIds } from "@lichtblick/suite-base/util/layoutTree";
 import { randomUUID } from "@lichtblick/suite-base/util/randomUUID";
-import { getAllPanelIds, getTabs, isContainerPanel } from "@lichtblick/suite-base/util/tabLayout";
+import {
+  findLayoutTree,
+  getAllPanelIds,
+  getTabs,
+  isContainerPanel,
+} from "@lichtblick/suite-base/util/tabLayout";
 
 import { useClipPanels } from "./ClipPanels";
 import { capturePanel, recordClip as recordClipVideo } from "./capturePanel";
@@ -61,6 +66,7 @@ import {
   AgentTool,
   capText,
   compact,
+  isCompacted,
   numberArg,
   objectArg,
   optionalString,
@@ -135,6 +141,22 @@ function isLayoutNode(value: unknown): value is LayoutNode {
     node.children.length > 0 &&
     node.children.every(isLayoutNode)
   );
+}
+
+/** Rearranging tools take exactly the panels there are: add, move and close have their own. */
+function checkSamePanels(
+  before: readonly (LayoutNode | undefined)[],
+  after: readonly (LayoutNode | undefined)[],
+  what: string,
+): void {
+  const ids = (trees: readonly (LayoutNode | undefined)[]) =>
+    trees.flatMap((tree) => getPanelIds(tree)).sort();
+  const was = ids(before);
+  if (JSON.stringify(was) !== JSON.stringify(ids(after))) {
+    throw new Error(
+      `${what} must hold exactly these panels: ${was.join(", ") || "none"}. Add, move and close panels with their own tools.`,
+    );
+  }
 }
 
 /** How to build tabs, for the tools an agent reaches for when it wants them. */
@@ -233,6 +255,28 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
   };
 
   /**
+   * New tabs for a Tab or Stack panel must be valid trees of the panels it holds now: getTabs drops
+   * a layout it can't read, and with it the panels, which the next save then deletes.
+   */
+  const checkTabs = (current: PanelConfig, tabs: unknown): void => {
+    const invalid = `Not changed: a tab's layout is not a valid tree. ${TABS_HELP}`;
+    if (!Array.isArray(tabs)) {
+      throw new Error(invalid);
+    }
+    const layouts = tabs.map((tab: unknown) =>
+      typeof tab === "object" && tab != undefined ? (tab as Record<string, unknown>).layout : false,
+    );
+    if (!layouts.every((layout) => layout == undefined || isLayoutNode(layout))) {
+      throw new Error(invalid);
+    }
+    checkSamePanels(
+      getTabs(current).map((tab) => tab.layout),
+      layouts as (LayoutNode | undefined)[],
+      "The tabs",
+    );
+  };
+
+  /**
    * A panel id as the model wrote it: whole (`Plot!a1b2`), or just the part after the `!`, which
    * models drop the type from. Undefined when no panel or more than one matches.
    */
@@ -289,6 +333,15 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     }
     if (moving != undefined && (nextTo === moving || tabId === moving)) {
       throw new Error(`${moving} can't go next to or into itself`);
+    }
+    // The reducer ignores a Tab or Stack panel moved into its own tabs; say so instead.
+    const into = nextTo ?? tabId;
+    if (
+      moving != undefined &&
+      into != undefined &&
+      findLayoutTree(layoutData(), into)?.location.ancestors.includes(moving) === true
+    ) {
+      throw new Error(`${into} is inside ${moving}, which can't go into itself`);
     }
     const tabIndex = input.tab_index as number | undefined;
     if (tabIndex != undefined) {
@@ -539,8 +592,15 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     run: async (input, signal) => {
       const id = panelArg(input, "panel_id");
       const config = objectArg(input, "config") as PanelConfig;
+      if (Object.values(config).some((value) => isCompacted(value))) {
+        throw new Error(
+          "Not changed: the config holds values get_layout cut (…). Send whole values, or change them with change_settings.",
+        );
+      }
       const current = layoutData().configById[id] ?? {};
-      checkPanelsOnce(id, { ...current, ...config });
+      if (isContainerPanel(id) && "tabs" in config) {
+        checkTabs(current, config.tabs);
+      }
       const { errors, adds } = checkConfigChange(current, config, [PANEL_TITLE_CONFIG_KEY]);
       if (errors.length > 0) {
         throw new Error(`Not changed: ${errors.join("; ")}. ${SETTINGS_HINT}`);
@@ -618,13 +678,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
       if (!isLayoutNode(layout)) {
         throw new Error("layout is not a valid tree of panels, rows and columns");
       }
-      const before = getPanelIds(layoutData().layout).sort();
-      const after = getPanelIds(layout).sort();
-      if (JSON.stringify(before) !== JSON.stringify(after)) {
-        throw new Error(
-          `The tree must hold exactly these panels: ${before.join(", ")}. Add, move and close panels with their own tools.`,
-        );
-      }
+      checkSamePanels([layoutData().layout], [layout], "The tree");
       actions.changePanelLayout({ layout });
       return "Rearranged.";
     },

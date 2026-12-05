@@ -538,6 +538,21 @@ describe("layout reducers", () => {
         payload: { id: "B!1", tabId: "Tab!t", tabIndex: 0 },
       });
       expect(getPanelIds(movedAcross.layout).sort()).toEqual(["A!1", "B!1"]);
+      // Forward too: the emptied source tab goes, so the target tab's index shifts down by one.
+      const movedForward = panelsReducer(twoTabs, {
+        type: "ADD_PANEL",
+        payload: { id: "A!1", tabId: "Tab!t", tabIndex: 1 },
+      });
+      expect(movedForward.layout).toEqual({
+        direction: "row",
+        children: [{ panels: ["A!1"] }, { panels: ["B!1"] }],
+        sizes: [50, 50],
+      });
+      const ontoLaterTab = panelsReducer(twoTabs, {
+        type: "ADD_PANEL",
+        payload: { id: "A!1", position: "left", targetPanelId: "B!1" },
+      });
+      expect(ontoLaterTab.layout).toEqual(movedForward.layout);
       const oneTab = panelsReducer(
         {
           ...emptyLayout,

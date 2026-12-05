@@ -241,7 +241,7 @@ function addPanel(
     targetPanelId = target.location.tabPanelId;
     target = findLayoutTree(withConfig, targetPanelId);
   }
-  const location = target?.location ??
+  let location: TreeLocation = target?.location ??
     (tabId != undefined ? tabLocation(withConfig, tabId, tabIndex) : undefined) ?? {
       ancestors: [],
     };
@@ -249,7 +249,18 @@ function addPanel(
   if (location.ancestors.includes(id) || location.tabPanelId === id) {
     return panelsState;
   }
+  const source = findLayoutTree(withConfig, id)?.location;
   const removed = removePanelsFromTrees(withConfig, [id]);
+  // Taking the panel out drops its tab when it empties, which shifts the later tabs down by one.
+  if (
+    location.tabPanelId != undefined &&
+    source?.tabPanelId === location.tabPanelId &&
+    source.tabIndex < location.tabIndex &&
+    getTabs(removed.configById[location.tabPanelId]).length <
+      getTabs(withConfig.configById[location.tabPanelId]).length
+  ) {
+    location = { ...location, tabIndex: location.tabIndex - 1 };
+  }
   const tree = insertPanel(
     getLayoutTree(removed, location),
     id,

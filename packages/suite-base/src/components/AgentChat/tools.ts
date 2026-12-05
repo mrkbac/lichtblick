@@ -127,6 +127,25 @@ export function compact(value: unknown, depth = 0): unknown {
   );
 }
 
+/**
+ * Whether `value` holds something compact() cut, which can't be written back as it is. A bare "…"
+ * or `<Uint8Array length N>` counts only nested in a list or object: alone it may be the user's
+ * own text, e.g. a title.
+ */
+export function isCompacted(value: unknown): boolean {
+  if (typeof value === "string") {
+    return /…\(\d+ (more, \d+ total|chars)\)$/.test(value);
+  }
+  return value != undefined && typeof value === "object" && Object.values(value).some(isCutItem);
+}
+
+function isCutItem(value: unknown): boolean {
+  return (
+    (typeof value === "string" && (value === "…" || /^<\w+Array length \d+>$/.test(value))) ||
+    isCompacted(value)
+  );
+}
+
 export function capText(text: string): string {
   return text.length > MAX_RESULT_CHARS
     ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(cut at ${MAX_RESULT_CHARS} of ${text.length} chars: narrow the time range or the message path)`
