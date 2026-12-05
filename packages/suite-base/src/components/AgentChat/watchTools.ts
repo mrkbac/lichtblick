@@ -3,7 +3,7 @@
 import { MessagePipelineContext } from "@lichtblick/suite-base/components/MessagePipeline";
 
 import { alertUser } from "./agentStatus";
-import { AgentTool, numberArg, optionalString, stringArg } from "./tools";
+import { AgentTool, numberArg, optionalString, requiredNumber, stringArg } from "./tools";
 import {
   addWatch,
   cancelWatch,
@@ -27,14 +27,6 @@ function compareArg(input: Record<string, unknown>): Compare | undefined {
     throw new Error("value must be a number, string or boolean when op is set");
   }
   return { op: op as Compare["op"], value };
-}
-
-function idArg(input: Record<string, unknown>): number {
-  const id = numberArg(input, "id");
-  if (id == undefined) {
-    throw new Error("id must be a number");
-  }
-  return id;
 }
 
 /** Tools to watch incoming data and wake the agent when a condition comes true, and to alert. */
@@ -127,7 +119,7 @@ export function createWatchTools(
       additionalProperties: false,
     },
     run: async (input) => {
-      const id = idArg(input);
+      const id = requiredNumber(input, "id");
       return cancelWatch(id) ? `Watch #${id} cancelled.` : `No watch #${id}.`;
     },
   };

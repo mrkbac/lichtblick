@@ -159,6 +159,13 @@ export const agentChat = {
   stepVariables: "Set global variables",
   stepScript: "Wrote the script {{name}}",
   allow: "Allow",
+  alwaysAllowScripts: "Always allow scripts",
+  alwaysAllowScreenshots: "Always allow screenshots",
+  alwaysAllowClips: "Always allow clips",
+  alwaysAllowed: "Always allowed",
+  alwaysAllowedNone:
+    'None. The agent asks before it runs a script, takes a screenshot or records a clip; choose "Always allow" on its card to stop asking.',
+  revokeAlwaysAllow: "Ask again",
   filterFree: "Free",
   filterZdr: "No data retention",
   filterZdrTooltip:

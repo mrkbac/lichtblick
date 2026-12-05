@@ -12,6 +12,7 @@ import { useAppConfigurationValue } from "@lichtblick/suite-base/hooks/useAppCon
 import { AgentSettings, moveItem } from "./AgentSettings";
 import { ModelInfo } from "./models";
 import {
+  ALWAYS_ALLOW_SETTING,
   ENDPOINTS_SETTING,
   KEY_SETTING,
   MODEL_SETTING,
@@ -76,6 +77,16 @@ describe("moveItem", () => {
 });
 
 describe("AgentSettings", () => {
+  it("lists always allowed actions and asks again for one", async () => {
+    config[ALWAYS_ALLOW_SETTING] = JSON.stringify(["write_user_script", "look_at_panel"]);
+    await renderSettings();
+    expect(screen.getByText("Always allow scripts")).toBeInTheDocument();
+    const row = screen.getByText("Always allow screenshots").closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Ask again" }));
+    expect(config[ALWAYS_ALLOW_SETTING]).toBe(JSON.stringify(["write_user_script"]));
+    expect(screen.queryByText("Always allow screenshots")).not.toBeInTheDocument();
+  });
+
   it("reorders and removes saved questions", async () => {
     config[PROMPTS_SETTING] = JSON.stringify(["first", "second", "third"]);
     await renderSettings();

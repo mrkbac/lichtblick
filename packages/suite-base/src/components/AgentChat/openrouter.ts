@@ -11,7 +11,9 @@ import {
 } from "./endpoints";
 import { AgentTool } from "./tools";
 
-const API = "https://openrouter.ai/api/v1";
+export const API = "https://openrouter.ai/api/v1";
+export const CREDITS_URL = "https://openrouter.ai/settings/credits";
+export const ACTIVITY_URL = "https://openrouter.ai/activity";
 
 /** Served from the app's origin (suite-web public/); hands the login code back to this window. */
 const CALLBACK_PATH = "openrouter-callback.html";
@@ -247,6 +249,13 @@ export function answeredOnly(history: ChatMessage[]): ChatMessage[] {
   );
 }
 
+/** Whether a message is a question the user typed: attached images and screenshots are arrays. */
+export function isQuestion(
+  message: ChatMessage | undefined,
+): message is ChatMessage & { content: string } {
+  return message?.role === "user" && typeof message.content === "string";
+}
+
 /**
  * Screenshots are large and only the newest one shows the panel as it is now: send that one, and
  * none to a model that can't take images (the user can switch models mid-chat). Images the user
@@ -258,10 +267,7 @@ export function latestImageOnly(
   history: ChatMessage[],
   { vision }: { vision: boolean },
 ): ChatMessage[] {
-  const attached = (i: number) => {
-    const before = history[i - 1];
-    return before?.role === "user" && typeof before.content === "string";
-  };
+  const attached = (i: number) => isQuestion(history[i - 1]);
   const lastAttached = history.findLastIndex(
     (m, i) => m.role === "user" && Array.isArray(m.content) && attached(i),
   );
@@ -377,30 +383,35 @@ async function* streamEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<S
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    // A last line without a newline still counts once the stream ends.
-    buffer = done ? "" : (lines.pop() ?? "");
-    for (const line of lines) {
-      // Comments (": OPENROUTER PROCESSING") and blank lines between events carry nothing.
-      if (!line.startsWith("data:")) {
-        continue;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      // A last line without a newline still counts once the stream ends.
+      buffer = done ? "" : (lines.pop() ?? "");
+      for (const line of lines) {
+        // Comments (": OPENROUTER PROCESSING") and blank lines between events carry nothing.
+        if (!line.startsWith("data:")) {
+          continue;
+        }
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") {
+          return;
+        }
+        try {
+          yield JSON.parse(data) as StreamChunk;
+        } catch {
+          // A garbled event: the rest of the reply still counts.
+        }
       }
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") {
+      if (done) {
         return;
       }
-      try {
-        yield JSON.parse(data) as StreamChunk;
-      } catch {
-        // A garbled event: the rest of the reply still counts.
-      }
     }
-    if (done) {
-      return;
-    }
+  } finally {
+    // Ended early ([DONE], or the reader of the events threw): stop downloading the rest.
+    reader.cancel().catch(() => {});
   }
 }
 
@@ -428,8 +439,9 @@ async function readReply(
   const message = (): ChatMessage & { role: "assistant" } => ({
     role: "assistant",
     content: content === "" ? null : content,
+    // Object.values skips the holes a server leaves when its call indices don't start at 0.
     ...(calls.length > 0 && {
-      tool_calls: calls.map((call) => ({ ...call, function: { ...call.function } })),
+      tool_calls: Object.values(calls).map((call) => ({ ...call, function: { ...call.function } })),
     }),
     ...(reasoning !== "" && { reasoning, ...(reasoningMs != undefined && { reasoningMs }) }),
   });
@@ -476,6 +488,8 @@ async function readReply(
   } catch (err) {
     // Stopped: what arrived is shown, and what it used is counted.
     if (!(err instanceof Error && err.name === "AbortError")) {
+      // Everything received, also since the last frame, for the caller to keep what was said.
+      onPartial(message());
       throw err;
     }
   } finally {
@@ -562,8 +576,21 @@ export async function runOpenRouter(args: RunArgs): Promise<RunStop | undefined>
       await throwFor(response);
     }
     const done = history;
-    const body = await readReply(response, (partial) => {
-      args.onHistory([...done, partial]);
+    // A reply cut off by Stop or an error keeps what it said; calls cut off midway would never
+    // run, and a partial left in the chat would show them running forever.
+    type Reply = ChatMessage & { role: "assistant" };
+    const settle = (message: Reply | undefined) => {
+      const { tool_calls: _cut, ...said }: Reply = message ?? { role: "assistant", content: null };
+      const kept = (said.content ?? "") !== "" || (said.reasoning ?? "") !== "";
+      args.onHistory(kept ? [...done, { ...said, at: Date.now() }] : done);
+    };
+    let partial: Reply | undefined;
+    const body = await readReply(response, (shown) => {
+      partial = shown;
+      args.onHistory([...done, shown]);
+    }).catch((err: unknown) => {
+      settle(partial);
+      throw err;
     });
     // Paid for even when stopped now; a stream stopped early may not have said what it used yet.
     if (body.usage) {
@@ -576,11 +603,7 @@ export async function runOpenRouter(args: RunArgs): Promise<RunStop | undefined>
       });
     }
     if (signal.aborted) {
-      // What was said before the stop stays; calls cut off midway would never run.
-      const { tool_calls: _cut, ...said } = body.choices?.[0]?.message ?? { content: null };
-      if ((said.content ?? "") !== "" || ("reasoning" in said && said.reasoning != undefined)) {
-        args.onHistory([...history, { ...said, role: "assistant", at: Date.now() }]);
-      }
+      settle(body.choices?.[0]?.message);
       return stopped;
     }
     const choice = body.choices?.[0];

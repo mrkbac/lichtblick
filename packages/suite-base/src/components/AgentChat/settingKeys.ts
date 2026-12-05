@@ -16,9 +16,11 @@ export const PROMPTS_SETTING = "agent.prompts";
 export const INSTRUCTIONS_SETTING = "agent.instructions";
 /** Whether a long answer that finishes while the browser tab is hidden shows a notification */
 export const NOTIFY_SETTING = "agent.notifyWhenDone";
+/** Tools the user chose to always allow, as a JSON list of tool names: they run without a card */
+export const ALWAYS_ALLOW_SETTING = "agent.alwaysAllow";
 
-/** The saved questions; anything else in the setting is dropped. */
-export function parsePrompts(json: string | undefined): string[] {
+/** A JSON list of strings, like the saved questions; anything else in the setting is dropped. */
+export function parseStringList(json: string | undefined): string[] {
   try {
     const parsed = JSON.parse(json ?? "[]") as unknown;
     return Array.isArray(parsed)

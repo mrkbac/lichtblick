@@ -30,10 +30,12 @@ export async function summarizeMcap(
   nowMs = Date.now(),
 ): Promise<CatalogSummary & { previews?: Previews }> {
   let reader: McapIndexedReader;
+  // Outside the try: a handler chunk that fails to load must not mark the file as without summary.
+  const decompressHandlers = await loadDecompressHandlers();
   try {
     reader = await openCachedMcapReader({
       readable: new BlobReadable(file),
-      decompressHandlers: await loadDecompressHandlers(),
+      decompressHandlers,
       chunkCache: new ChunkCache(),
     });
   } catch (err: unknown) {

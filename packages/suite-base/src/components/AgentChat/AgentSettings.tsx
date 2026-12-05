@@ -32,22 +32,23 @@ import Stack from "@lichtblick/suite-base/components/Stack";
 import { useWorkspaceActions } from "@lichtblick/suite-base/context/Workspace/useWorkspaceActions";
 import { useAppConfigurationValue } from "@lichtblick/suite-base/hooks/useAppConfigurationValue";
 
+import { ALWAYS_LABELS, alwaysAllowedTools } from "./Approval";
 import { EndpointEditor } from "./EndpointEditor";
 import { Endpoint, isLocalEndpoint, parseEndpoints } from "./endpoints";
+import { ACTIVITY_URL, CREDITS_URL } from "./openrouter";
 import {
+  ALWAYS_ALLOW_SETTING,
   ENDPOINT_SETTING,
   ENDPOINTS_SETTING,
   INSTRUCTIONS_SETTING,
   KEY_SETTING,
   NOTIFY_SETTING,
-  parsePrompts,
+  parseStringList,
   PROMPTS_SETTING,
   ZDR_SETTING,
 } from "./settingKeys";
 import { useAgentModel } from "./useAgentModel";
 
-const CREDITS_URL = "https://openrouter.ai/settings/credits";
-const ACTIVITY_URL = "https://openrouter.ai/activity";
 /** The "Answer with" value for OpenRouter; servers use their id */
 const OPENROUTER = "openrouter";
 
@@ -99,6 +100,7 @@ export function AgentSettings(): ReactElement {
       <ServerSettings />
       <OpenRouterSettings />
       <SavedQuestions />
+      <AlwaysAllowed />
       <NotifySetting />
     </Stack>
   );
@@ -334,7 +336,7 @@ function SavedQuestions(): ReactElement {
   const { t } = useTranslation("agentChat");
   const { classes } = useStyles();
   const [promptsJson, setPromptsJson] = useAppConfigurationValue<string>(PROMPTS_SETTING);
-  const prompts = useMemo(() => parsePrompts(promptsJson), [promptsJson]);
+  const prompts = useMemo(() => parseStringList(promptsJson), [promptsJson]);
   const save = (next: string[]) => void setPromptsJson(JSON.stringify(next));
   return (
     <Stack gap={1}>
@@ -388,6 +390,44 @@ function SavedQuestions(): ReactElement {
                 className={classes.questionText}
                 slotProps={{ primary: { noWrap: true } }}
               />
+            </ListItem>
+          ))}
+        </List>
+      )}
+    </Stack>
+  );
+}
+
+/** Tools the user chose "Always allow" for on the approval card: ask again for each */
+function AlwaysAllowed(): ReactElement {
+  const { t } = useTranslation("agentChat");
+  const { classes } = useStyles();
+  const [json, setJson] = useAppConfigurationValue<string>(ALWAYS_ALLOW_SETTING);
+  const allowed = useMemo(() => alwaysAllowedTools(json), [json]);
+  return (
+    <Stack gap={1}>
+      <FormLabel>{t("alwaysAllowed")}</FormLabel>
+      {allowed.length === 0 ? (
+        <FormHelperText>{t("alwaysAllowedNone")}</FormHelperText>
+      ) : (
+        <List dense disablePadding className={classes.list}>
+          {allowed.map((tool) => (
+            <ListItem
+              key={tool}
+              className={classes.row}
+              secondaryAction={
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const rest = allowed.filter((other) => other !== tool);
+                    void setJson(rest.length > 0 ? JSON.stringify(rest) : undefined);
+                  }}
+                >
+                  {t("revokeAlwaysAllow")}
+                </Button>
+              }
+            >
+              <ListItemText primary={t(ALWAYS_LABELS[tool]!)} />
             </ListItem>
           ))}
         </List>
