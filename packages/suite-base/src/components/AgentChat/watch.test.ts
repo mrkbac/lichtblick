@@ -69,6 +69,15 @@ describe("watch conditions", () => {
     expect(number!.pending).toBeUndefined();
   });
 
+  it("matches a string field against a value that reads as a number or boolean", () => {
+    // The tool reads value "42" as the number 42; the field holds the text "42".
+    watch({ compare: { op: "==", value: 42 } });
+    watch({ compare: { op: "==", value: true } });
+    const [text, flag] = feed(event(1, { x: "42" }), event(2, { x: "true" }));
+    expect(text!.pending?.count).toBe(1);
+    expect(flag!.pending?.count).toBe(1);
+  });
+
   it("refuses a compare on whole messages, which could never match", () => {
     expect(() => watch({ path: "/a", compare: { op: ">", value: 2 } })).toThrow("/a.field");
   });
@@ -88,6 +97,8 @@ describe("watch conditions", () => {
 
   it("refuses modifiers it would not apply", () => {
     expect(() => watch({ path: "/a.x.@derivative" })).toThrow("modifiers");
+    expect(() => watch({ path: "/a{id==$robot}.x" })).toThrow("$variables");
+    expect(() => watch({ path: "/a.list[$i].x" })).toThrow("$variables");
   });
 
   it("ignores messages from before the watch was set", () => {

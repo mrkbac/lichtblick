@@ -21,6 +21,7 @@ import {
   Endpoint,
   ENDPOINT_PRESETS,
   isLocalEndpoint,
+  MIN_CONTEXT_TOKENS,
   listEndpointModels,
 } from "./endpoints";
 
@@ -58,6 +59,7 @@ export function EndpointForm({
   const [model, setModel] = useState(initial?.model ?? "");
   const [vision, setVision] = useState(initial?.vision ?? false);
   const [maxTokens, setMaxTokens] = useState(initial?.maxTokens?.toString() ?? "");
+  const [contextTokens, setContextTokens] = useState(initial?.contextTokens?.toString() ?? "");
   const [models, setModels] = useState<Models>({ state: "idle" });
   const [probe, setProbe] = useState<Probe | undefined>(
     initial && { name: initial.name, baseUrl: initial.baseUrl, apiKey: initial.apiKey ?? "" },
@@ -109,8 +111,15 @@ export function EndpointForm({
   const maxTokensValue = maxTokens.trim() === "" ? undefined : Number(maxTokens);
   const maxTokensInvalid =
     maxTokensValue != undefined && !(Number.isInteger(maxTokensValue) && maxTokensValue > 0);
+  const contextValue = contextTokens.trim() === "" ? undefined : Number(contextTokens);
+  const contextInvalid =
+    contextValue != undefined && !(Number.isInteger(contextValue) && contextValue > 0);
   const canSave =
-    baseUrl.trim() !== "" && model.trim() !== "" && !blockedByZdr && !maxTokensInvalid;
+    baseUrl.trim() !== "" &&
+    model.trim() !== "" &&
+    !blockedByZdr &&
+    !maxTokensInvalid &&
+    !contextInvalid;
   const save = () => {
     if (!canSave) {
       return;
@@ -123,6 +132,7 @@ export function EndpointForm({
       model: model.trim(),
       vision,
       ...(maxTokensValue != undefined && { maxTokens: maxTokensValue }),
+      ...(contextValue != undefined && { contextTokens: contextValue }),
     });
   };
 
@@ -237,6 +247,21 @@ export function EndpointForm({
           setMaxTokens(event.target.value);
         }}
       />
+      <TextField
+        label={t("serverContext")}
+        size="small"
+        type="number"
+        slotProps={{ htmlInput: { min: 1, step: 1024 } }}
+        error={contextInvalid}
+        helperText={t("serverContextHelp")}
+        value={contextTokens}
+        onChange={(event) => {
+          setContextTokens(event.target.value);
+        }}
+      />
+      {contextValue != undefined && !contextInvalid && contextValue < MIN_CONTEXT_TOKENS && (
+        <Alert severity="warning">{t("serverContextSmall", { min: MIN_CONTEXT_TOKENS })}</Alert>
+      )}
       <Typography variant="body2" color="text.secondary">
         {t("serverPrivacy")}
       </Typography>

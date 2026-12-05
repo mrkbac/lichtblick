@@ -33,7 +33,12 @@ import {
 } from "@lichtblick/suite-base/util/layout";
 import { getPanelIds } from "@lichtblick/suite-base/util/layoutTree";
 import { randomUUID } from "@lichtblick/suite-base/util/randomUUID";
-import { getAllPanelIds, getTabs, isContainerPanel } from "@lichtblick/suite-base/util/tabLayout";
+import {
+  findLayoutTree,
+  getAllPanelIds,
+  getTabs,
+  isContainerPanel,
+} from "@lichtblick/suite-base/util/tabLayout";
 
 import { useClipPanels } from "./ClipPanels";
 import { capturePanel, recordClip as recordClipVideo } from "./capturePanel";
@@ -61,11 +66,13 @@ import {
   AgentTool,
   capText,
   compact,
+  isCompacted,
   numberArg,
   objectArg,
   optionalString,
   stringArg,
   stringList,
+  parseJsonText,
 } from "./tools";
 
 export type LayoutToolDeps = {
@@ -94,6 +101,10 @@ const CLIP_PANELS_WAIT_MS = 10_000;
 const COMPILE_WAIT_MS = 5_000;
 
 const POSITIONS: LayoutDropPosition[] = ["left", "right", "top", "bottom", "center"];
+const PANEL_ID_SCHEMA = {
+  type: "string",
+  description: "Panel id from get_layout, e.g. Plot!a1b2",
+} as const;
 /** Where a panel goes: shared by the tools that add or move one. */
 const placementSchema = {
   next_to: { type: "string", description: "Panel id to place it next to" },
@@ -137,6 +148,22 @@ function isLayoutNode(value: unknown): value is LayoutNode {
   );
 }
 
+/** Rearranging tools take exactly the panels there are: add, move and close have their own. */
+function checkSamePanels(
+  before: readonly (LayoutNode | undefined)[],
+  after: readonly (LayoutNode | undefined)[],
+  what: string,
+): void {
+  const ids = (trees: readonly (LayoutNode | undefined)[]) =>
+    trees.flatMap((tree) => getPanelIds(tree)).sort();
+  const was = ids(before);
+  if (JSON.stringify(was) !== JSON.stringify(ids(after))) {
+    throw new Error(
+      `${what} must hold exactly these panels: ${was.join(", ") || "none"}. Add, move and close panels with their own tools.`,
+    );
+  }
+}
+
 /** How to build tabs, for the tools an agent reaches for when it wants them. */
 const TABS_HELP =
   'Tabs: a Tab panel\'s config is {"activeTabIdx": n, "tabs": [{"title", "layout"?}]}, each layout a tree like arrange_layout\'s. To build tabs, add_panel a Tab panel with just the tab titles, then put panels in with tab_id and tab_index on open_in_panel, add_panel or move_panel. Each panel id is in one place only: move panels, don\'t list them in a second place.';
@@ -149,6 +176,7 @@ const SETTINGS_HINT =
  * One line per settings row: its key path (what show_setting takes), its labels, and for fields
  * the current value and help. Hidden nodes are marked: the user turns them on with their eye icon.
  */
+
 export function settingsTreeLines(
   nodes: Immutable<SettingsTreeNodes>,
   keys: readonly string[] = [],
@@ -233,6 +261,28 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
   };
 
   /**
+   * New tabs for a Tab or Stack panel must be valid trees of the panels it holds now: getTabs drops
+   * a layout it can't read, and with it the panels, which the next save then deletes.
+   */
+  const checkTabs = (current: PanelConfig, tabs: unknown): void => {
+    const invalid = `Not changed: a tab's layout is not a valid tree. ${TABS_HELP}`;
+    if (!Array.isArray(tabs)) {
+      throw new Error(invalid);
+    }
+    const layouts = tabs.map((tab: unknown) =>
+      typeof tab === "object" && tab != undefined ? (tab as Record<string, unknown>).layout : false,
+    );
+    if (!layouts.every((layout) => layout == undefined || isLayoutNode(layout))) {
+      throw new Error(invalid);
+    }
+    checkSamePanels(
+      getTabs(current).map((tab) => tab.layout),
+      layouts as (LayoutNode | undefined)[],
+      "The tabs",
+    );
+  };
+
+  /**
    * A panel id as the model wrote it: whole (`Plot!a1b2`), or just the part after the `!`, which
    * models drop the type from. Undefined when no panel or more than one matches.
    */
@@ -289,6 +339,15 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     }
     if (moving != undefined && (nextTo === moving || tabId === moving)) {
       throw new Error(`${moving} can't go next to or into itself`);
+    }
+    // The reducer ignores a Tab or Stack panel moved into its own tabs; say so instead.
+    const into = nextTo ?? tabId;
+    if (
+      moving != undefined &&
+      into != undefined &&
+      findLayoutTree(layoutData(), into)?.location.ancestors.includes(moving) === true
+    ) {
+      throw new Error(`${into} is inside ${moving}, which can't go into itself`);
     }
     const tabIndex = input.tab_index as number | undefined;
     if (tabIndex != undefined) {
@@ -402,6 +461,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
           globalVariables: compact(data.globalVariables),
           userScripts: scripts,
         }) ?? "",
+        "read one panel with get_panel_settings",
       );
     },
   };
@@ -493,7 +553,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     inputSchema: {
       type: "object",
       properties: {
-        panel_type: { type: "string" },
+        panel_type: { type: "string", description: "A type from get_panel_types, e.g. Plot" },
         config: { type: "object", description: "Initial config, merged over the defaults" },
         ...titleSchema,
         ...placementSchema,
@@ -526,8 +586,8 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     inputSchema: {
       type: "object",
       properties: {
-        panel_id: { type: "string" },
-        config: { type: "object" },
+        panel_id: PANEL_ID_SCHEMA,
+        config: { type: "object", description: "Top-level keys to replace, with whole values" },
       },
       required: ["panel_id", "config"],
       additionalProperties: false,
@@ -539,8 +599,15 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     run: async (input, signal) => {
       const id = panelArg(input, "panel_id");
       const config = objectArg(input, "config") as PanelConfig;
+      if (Object.values(config).some((value) => isCompacted(value))) {
+        throw new Error(
+          "Not changed: the config holds values get_layout cut (…). Send whole values, or change them with change_settings.",
+        );
+      }
       const current = layoutData().configById[id] ?? {};
-      checkPanelsOnce(id, { ...current, ...config });
+      if (isContainerPanel(id) && "tabs" in config) {
+        checkTabs(current, config.tabs);
+      }
       const { errors, adds } = checkConfigChange(current, config, [PANEL_TITLE_CONFIG_KEY]);
       if (errors.length > 0) {
         throw new Error(`Not changed: ${errors.join("; ")}. ${SETTINGS_HINT}`);
@@ -570,7 +637,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     description: "Close a panel.",
     inputSchema: {
       type: "object",
-      properties: { panel_id: { type: "string" } },
+      properties: { panel_id: PANEL_ID_SCHEMA },
       required: ["panel_id"],
       additionalProperties: false,
     },
@@ -588,7 +655,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
       "Move a panel somewhere else in the layout, also into or out of a Tab panel's tabs. It keeps its config.",
     inputSchema: {
       type: "object",
-      properties: { panel_id: { type: "string" }, ...placementSchema },
+      properties: { panel_id: PANEL_ID_SCHEMA, ...placementSchema },
       required: ["panel_id"],
       additionalProperties: false,
     },
@@ -605,7 +672,9 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
     description: `Rearrange the panels of the top-level tree: a new tree with exactly its panel ids (from get_layout). A node is {"panels": [ids], "active"?: id} (panels stacked as tabs in one group) or {"direction": "row"|"column", "children": [nodes], "sizes"?: [percent]}. Panels inside a Tab panel aren't in this tree: arrange those by sending the Tab panel's tabs with update_panel_config, and move panels between trees with move_panel.`,
     inputSchema: {
       type: "object",
-      properties: { layout: { type: "object" } },
+      properties: {
+        layout: { type: "object", description: "The new tree's root node, in the format above" },
+      },
       required: ["layout"],
       additionalProperties: false,
     },
@@ -618,13 +687,7 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
       if (!isLayoutNode(layout)) {
         throw new Error("layout is not a valid tree of panels, rows and columns");
       }
-      const before = getPanelIds(layoutData().layout).sort();
-      const after = getPanelIds(layout).sort();
-      if (JSON.stringify(before) !== JSON.stringify(after)) {
-        throw new Error(
-          `The tree must hold exactly these panels: ${before.join(", ")}. Add, move and close panels with their own tools.`,
-        );
-      }
+      checkSamePanels([layoutData().layout], [layout], "The tree");
       actions.changePanelLayout({ layout });
       return "Rearranged.";
     },
@@ -636,7 +699,12 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
       "Set global variables, which panels and message paths can use as $name. Other variables stay.",
     inputSchema: {
       type: "object",
-      properties: { variables: { type: "object" } },
+      properties: {
+        variables: {
+          type: "object",
+          description: 'Names without $ to values, e.g. {"robot": "r1"}',
+        },
+      },
       required: ["variables"],
       additionalProperties: false,
     },
@@ -648,6 +716,19 @@ export function createLayoutTools(deps: LayoutToolDeps): AgentTool[] {
       actions.setGlobalVariables(objectArg(input, "variables") as LayoutData["globalVariables"]);
       return "Set.";
     },
+  };
+
+  /**
+   * The script a write replaces: the one named by id, or the one of the same name. Writing a
+   * script of the same name again is a fix of it, not a second script whose topic clashes.
+   */
+  const scriptIdFor = (input: Record<string, unknown>) => {
+    const scripts = actions.getCurrentLayoutState().selectedLayout?.data?.userNodes ?? {};
+    const name = stringArg(input, "name");
+    return (
+      optionalString(input, "script_id") ??
+      Object.entries(scripts).find(([, script]) => script.name === name)?.[0]
+    );
   };
 
   const writeUserScript: AgentTool = {
@@ -665,7 +746,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       type: "object",
       properties: {
         name: { type: "string", description: "Short name shown in the script editor" },
-        source_code: { type: "string" },
+        source_code: { type: "string", description: "The whole script, in the format above" },
         script_id: {
           type: "string",
           description:
@@ -676,7 +757,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       additionalProperties: false,
     },
     confirm: (input) => ({
-      summary: `${input.script_id == undefined ? "Create" : "Replace"} the user script "${stringArg(input, "name")}"`,
+      summary: `${scriptIdFor(input) == undefined ? "Create" : "Replace"} the user script "${stringArg(input, "name")}"`,
       detail: stringArg(input, "source_code"),
       // A script runs code: the user reads each one before it does.
       ask: true,
@@ -686,12 +767,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       const sourceCode = stringArg(input, "source_code");
       const layout = actions.getCurrentLayoutState().selectedLayout;
       const scripts = layout?.data?.userNodes ?? {};
-      // Writing a script of the same name again is a fix of it, not a second script whose output
-      // topic clashes with the first one's.
-      const id =
-        optionalString(input, "script_id") ??
-        Object.entries(scripts).find(([, script]) => script.name === name)?.[0] ??
-        randomUUID();
+      const id = scriptIdFor(input) ?? randomUUID();
       // The user approved this code in the agent's prompt, so it needn't ask again.
       const trusted =
         layout != undefined &&
@@ -757,7 +833,9 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       "A panel type's guide: what it is for, its toolbar buttons, every setting with what it does, keyboard and mouse input. Use it to explain how to use a panel or where something is set.",
     inputSchema: {
       type: "object",
-      properties: { panel_type: { type: "string" } },
+      properties: {
+        panel_type: { type: "string", description: "A type from get_panel_types, e.g. Plot" },
+      },
       required: ["panel_type"],
       additionalProperties: false,
     },
@@ -786,7 +864,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       if (schemas.length > 0) {
         lines.push(`## Schemas it reads\n${schemas.join(", ")}`);
       }
-      return capText(lines.join("\n"));
+      return capText(lines.join("\n"), "answer from the part shown");
     },
   };
 
@@ -796,7 +874,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       "The settings a panel in the layout shows in its settings sidebar right now: each row's path (for show_setting and change_settings), its labels, current value, the kind of value it takes and help, and each row's buttons (for run_setting_action, e.g. adding a layer or series).",
     inputSchema: {
       type: "object",
-      properties: { panel_id: { type: "string" } },
+      properties: { panel_id: PANEL_ID_SCHEMA },
       required: ["panel_id"],
       additionalProperties: false,
     },
@@ -807,7 +885,10 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
         return `${panelTitle(id)} shows no settings yet; it draws them once it is on screen.`;
       }
       const lines = [`Settings of ${panelTitle(id)} (${id}):`, ...settingsTreeLines(tree.nodes)];
-      return capText(lines.join("\n"));
+      return capText(
+        lines.join("\n"),
+        "show_setting and change_settings take any row path you already know",
+      );
     },
   };
 
@@ -824,7 +905,9 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
   /** The rows a change added, so the model can go on with e.g. the new layer's path */
   const newRows = (before: readonly string[], after: Immutable<SettingsTree> | undefined) => {
     const added = after ? settingsTreeLines(after.nodes).filter((l) => !before.includes(l)) : [];
-    return added.length > 0 ? `\nNew or changed rows:\n${capText(added.join("\n"))}` : "";
+    return added.length > 0
+      ? `\nNew or changed rows:\n${capText(added.join("\n"), "get_panel_settings lists every row")}`
+      : "";
   };
 
   const changeSettings: AgentTool = {
@@ -834,9 +917,10 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
     inputSchema: {
       type: "object",
       properties: {
-        panel_id: { type: "string" },
+        panel_id: PANEL_ID_SCHEMA,
         changes: {
           type: "array",
+          description: "Changes to apply in order",
           items: {
             type: "object",
             properties: {
@@ -845,7 +929,12 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
                 items: { type: "string" },
                 description: "A field's path from get_panel_settings",
               },
-              value: { description: "A value of the kind get_panel_settings shows for the field" },
+              // One plain type: Gemini and some local servers reject a schema without one.
+              value: {
+                type: "string",
+                description:
+                  'The new value of the kind get_panel_settings shows: text as is, anything else as JSON (3, true, [1,0,0]); "null" clears the field',
+              },
             },
             required: ["path", "value"],
             additionalProperties: false,
@@ -869,7 +958,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       const before = settingsTreeLines(tree.nodes);
       // Every change is checked before any is made, so a bad one leaves the panel as it was.
       const updates = changes.map((change: { path?: unknown; value?: unknown }) => {
-        const path = change.path;
+        const { path, value: sent } = change;
         if (!Array.isArray(path) || !path.every((key) => typeof key === "string")) {
           throw new Error("Each change needs a path: an array of strings from get_panel_settings");
         }
@@ -880,17 +969,21 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
             `${panelTitle(id)} has no setting ${name}${row ? " (that's a group: name one of its fields)" : ""}. get_panel_settings lists its rows.`,
           );
         }
+        // The schema asks for text: a value that doesn't fit as text is read as JSON.
+        const parsed = sent === "null" ? null : parseJsonText(sent);
         if (row.kind === "visible") {
-          if (typeof change.value !== "boolean") {
+          if (typeof parsed !== "boolean") {
             throw new Error(`${name} takes true or false`);
           }
-          return { path, input: "boolean" as const, value: change.value };
+          return { path, input: "boolean" as const, value: parsed };
         }
-        const error = settingValueError(row.field, change.value);
+        const value =
+          sent !== "null" && settingValueError(row.field, sent) == undefined ? sent : parsed;
+        const error = settingValueError(row.field, value);
         if (error != undefined) {
           throw new Error(`${name} ${error}. Nothing was changed.`);
         }
-        return { path, input: row.field.input, value: change.value ?? undefined };
+        return { path, input: row.field.input, value: value ?? undefined };
       });
       // One at a time, each through the newest tree: some panels' handlers hold the config they
       // were drawn with, so a second change through the same handler would drop the first.
@@ -914,7 +1007,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
     inputSchema: {
       type: "object",
       properties: {
-        panel_id: { type: "string" },
+        panel_id: PANEL_ID_SCHEMA,
         path: {
           type: "array",
           items: { type: "string" },
@@ -964,7 +1057,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
     inputSchema: {
       type: "object",
       properties: {
-        panel_id: { type: "string" },
+        panel_id: PANEL_ID_SCHEMA,
         path: {
           type: "array",
           items: { type: "string" },
@@ -995,17 +1088,21 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
       "See a panel as the user does: a screenshot of it, for what data alone doesn't show (a 3D scene, an image, how a plot looks). The user approves each screenshot.",
     inputSchema: {
       type: "object",
-      properties: { panel_id: { type: "string" } },
+      properties: { panel_id: PANEL_ID_SCHEMA },
       required: ["panel_id"],
       additionalProperties: false,
     },
     confirm: (input) => ({
       summary: `Take a screenshot of ${panelTitle(stringArg(input, "panel_id"))} for the model`,
       // The browser only asks to share the tab right after a click, so each one needs the card.
-      ask: true,
+      // A model that can't see gets no screenshot, so there's nothing to approve.
+      ...(deps.vision && { ask: true as const }),
     }),
     run: async (input) => {
       const id = panelArg(input, "panel_id");
+      if (!deps.vision) {
+        return "This model can't see images; read the panel's data with get_panel_settings, get_messages or get_message_at instead, or ask the user to switch to a model that takes images.";
+      }
       return { text: `Screenshot of ${panelTitle(id)} (${id})`, image: await capturePanel(id) };
     },
   };
@@ -1051,11 +1148,6 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
           },
           description:
             "Panels in the clip, in order: top to bottom, or left to right. A Tab panel's id records its shown tab.",
-        },
-        panel_ids: {
-          type: "array",
-          items: { type: "string" },
-          description: "Instead of panels: ids of layout panels, in order",
         },
         format: {
           type: "string",
@@ -1208,7 +1300,7 @@ The output topic must start with ${DEFAULT_STUDIO_SCRIPT_PREFIX}. Returns compil
     runSettingAction,
     showSetting,
     recordClip,
-    // Last, so models with and without images share the tools before it.
-    ...(deps.vision ? [lookAtPanel] : []),
+    // Always listed, so switching models keeps the tool list (and the prompt cache) the same.
+    lookAtPanel,
   ];
 }

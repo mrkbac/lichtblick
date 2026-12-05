@@ -23,8 +23,7 @@ import Stack from "@lichtblick/suite-base/components/Stack";
 
 import { Endpoint } from "./endpoints";
 import { formatContext, formatPrice, ModelInfo, recommendedModels } from "./models";
-
-const CREDITS_URL = "https://openrouter.ai/settings/credits";
+import { CREDITS_URL } from "./openrouter";
 
 /** An OpenRouter model or one of the user's own servers */
 type Option = { group: string; model: ModelInfo } | { group: string; endpoint: Endpoint };

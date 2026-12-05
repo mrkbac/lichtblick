@@ -35,10 +35,11 @@ import {
   FrameRow,
   TransformTreeConfig,
 } from "@lichtblick/suite-base/panels/TransformTree/types";
+import { isRecordingSource } from "@lichtblick/suite-base/players/constants";
 import { MessageEvent } from "@lichtblick/suite-base/players/types";
 import { getPanelTypeFromId } from "@lichtblick/suite-base/util/layout";
 
-import { capText, optionalString, stringArg, stringList } from "./tools";
+import { capText, optionalString, round, stringArg, stringList } from "./tools";
 
 /** Dynamic transforms are read this far back from the playhead, enough for their rate and age. */
 const DYNAMIC_WINDOW_S = 10;
@@ -52,7 +53,6 @@ const MAX_ANCESTORS = 20;
 /** Static messages folded into the tree at a time, so a long recording isn't held in memory */
 const STATIC_BATCH = 500;
 
-const round = (n: number) => Math.round(n * 1000) / 1000;
 const vec = (v: readonly number[]) => `[${v.map(round).join(", ")}]`;
 const names = (list: readonly string[]) =>
   list.length > MAX_NAMES
@@ -104,6 +104,7 @@ export function describeTfTree(
     problems.push(`${roots.length} separate trees, roots: ${names(roots)}`);
   }
   // buildRows starts a cycle's frames at depth 0, though they have a parent.
+  const inCycle = new Set<string>();
   for (const row of rows) {
     if (row.depth === 0 && row.entry != undefined) {
       // The walk may enter the cycle from a frame outside it: report only the loop.
@@ -114,6 +115,11 @@ export function describeTfTree(
         p = entries.get(p)?.parent ?? row.frame;
       }
       const cycle = path.slice(path.indexOf(p));
+      // Every frame of the loop, and any tail into it, enters the same loop: report it once.
+      if (inCycle.has(p)) {
+        continue;
+      }
+      cycle.forEach((frame) => inCycle.add(frame));
       problems.push(`cycle: ${[...cycle, p].join(" -> ")}`);
     }
   }
@@ -196,6 +202,7 @@ export function describeTfTree(
     ]
       .filter((line, i, all) => line !== "" || all[i - 1] !== "")
       .join("\n"),
+    "pass frame to see one subtree",
   );
 }
 
@@ -262,6 +269,8 @@ export async function readTfTree(
   signal: AbortSignal,
 ): Promise<string> {
   const { playerState, sortedTopics, getBatchIterator } = getPipeline();
+  // A live source reads only the history it kept, and only when asked for it.
+  const liveHistory = !isRecordingSource(playerState.capabilities);
   const data = playerState.activeData;
   if (!data) {
     throw new Error("No data source is open");
@@ -290,7 +299,7 @@ export async function readTfTree(
     batchSize = Infinity,
   ) => {
     signal.throwIfAborted();
-    const iterator = getBatchIterator(name, options);
+    const iterator = getBatchIterator(name, { ...options, liveHistory });
     if (!iterator) {
       throw new Error("This data source can't read past messages");
     }

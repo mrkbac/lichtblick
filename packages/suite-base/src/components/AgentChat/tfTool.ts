@@ -43,21 +43,26 @@ export function createTfTools(
     inputSchema: {
       type: "object",
       properties: {
-        frame: { type: "string" },
-        parent: { type: "string" },
+        frame: { type: "string", description: "The frame to attach or correct, from get_tf_tree" },
+        parent: {
+          type: "string",
+          description: "Frame to attach it under, only when the recording gives it no parent",
+        },
         xyz: {
           type: "array",
           items: { type: "number" },
           minItems: 3,
           maxItems: 3,
+          description: "Translation [x, y, z] in meters",
         },
         rpy: {
           type: "array",
           items: { type: "number" },
           minItems: 3,
           maxItems: 3,
+          description: "Rotation [roll, pitch, yaw] in degrees",
         },
-        clear: { type: "boolean" },
+        clear: { type: "boolean", description: "true removes the frame's offset and attachment" },
       },
       required: ["frame"],
       additionalProperties: false,

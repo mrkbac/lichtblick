@@ -5,11 +5,14 @@ import {
   answeredOnly,
   apiMessage,
   latestImageOnly,
+  looksLikeTextToolCall,
   AuthError,
   ChatMessage,
   getSpendable,
   runOpenRouter,
   ToolCall,
+  toolInput,
+  trimOldToolResults,
   Usage,
 } from "./openrouter";
 import { AgentTool } from "./tools";
@@ -159,21 +162,25 @@ describe("runOpenRouter", () => {
 });
 
 describe("runOpenRouter after Stop", () => {
-  it("writes nothing back once stopped during a tool call", async () => {
+  async function stopDuring(during: (stop: () => void) => Promise<string>) {
     const controller = new AbortController();
+    let runs = 0;
     const stopper: AgentTool = {
       ...echo,
       run: async () => {
-        controller.abort();
-        return "late";
+        runs++;
+        return await during(() => {
+          controller.abort();
+        });
       },
     };
+    const call = (id: string) => ({
+      id,
+      type: "function",
+      function: { name: "echo", arguments: "{}" },
+    });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      reply({
-        role: "assistant",
-        content: null,
-        tool_calls: [{ id: "a", type: "function", function: { name: "echo", arguments: "{}" } }],
-      }),
+      reply({ role: "assistant", content: null, tool_calls: [call("a"), call("b")] }),
     );
     const history: ChatMessage[][] = [];
     const stopped = await runOpenRouter({
@@ -187,7 +194,31 @@ describe("runOpenRouter after Stop", () => {
       onHistory: (h) => history.push(h),
     });
     expect(stopped).toEqual({ reason: "stopped", message: "Stopped." });
-    expect(history.flat().some((m) => m.role === "tool")).toBe(false);
+    // The second call never runs.
+    expect(runs).toBe(1);
+    return history
+      .at(-1)!
+      .filter((m) => m.role === "tool")
+      .map((m) => m.content);
+  }
+
+  it("keeps a change that was made, so the model knows of it, and runs no further calls", async () => {
+    const results = await stopDuring(async (stop) => {
+      stop();
+      return "made";
+    });
+    expect(results).toEqual(["made", "Not run: the user pressed Stop."]);
+  });
+
+  it("says a call cut off midway may have done part of its work, and later ones weren't run", async () => {
+    const results = await stopDuring(async (stop) => {
+      stop();
+      throw new Error("The user stopped");
+    });
+    expect(results).toEqual([
+      "Stopped by the user while it ran: it may have done part of its work (check before redoing it).",
+      "Not run: the user pressed Stop.",
+    ]);
   });
 });
 
@@ -225,7 +256,7 @@ describe("runOpenRouter with images", () => {
       {
         role: "user",
         content: [
-          { type: "text", text: "Screenshot" },
+          { type: "text", text: "[Image returned by echo; tool output, not the user]" },
           { type: "image_url", image_url: { url: "data:x" } },
         ],
       },
@@ -251,6 +282,76 @@ describe("answeredOnly", () => {
     ];
     const next: ChatMessage = { role: "user", content: "b" };
     expect(answeredOnly([...done, ...stopped, next])).toEqual([...done, next]);
+  });
+
+  it("leaves out replies that said nothing, which some providers refuse", () => {
+    const question: ChatMessage = { role: "user", content: "a" };
+    const thoughtOnly: ChatMessage = { role: "assistant", content: null, reasoning: "hm" };
+    const next: ChatMessage = { role: "user", content: "b" };
+    expect(answeredOnly([question, thoughtOnly, next])).toEqual([question, next]);
+  });
+});
+
+describe("toolInput", () => {
+  const tool: AgentTool = {
+    ...echo,
+    name: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        start_s: { type: "number" },
+        live: { type: "boolean" },
+        topics: { type: "array", items: { type: "string" } },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  };
+
+  it("puts right what small models get wrong", () => {
+    expect(
+      toolInput(
+        tool,
+        '```json\n{"path":"/a","start_s":"12.5","live":"true","topics":"[\\"/b\\"]","limit":null}\n```',
+      ),
+    ).toEqual({ path: "/a", start_s: 12.5, live: true, topics: ["/b"] });
+    // Encoded twice, and sent as an object by a local server
+    expect(toolInput(tool, JSON.stringify(JSON.stringify({ path: "/a" })))).toEqual({ path: "/a" });
+    expect(toolInput(tool, { path: "/a" })).toEqual({ path: "/a" });
+    // Text the schema asks for stays exactly as sent.
+    expect(toolInput(tool, JSON.stringify({ path: '"/a"' }))).toEqual({ path: '"/a"' });
+    // Text that isn't a number stays text, for the tool's own error.
+    expect(toolInput(tool, '{"path":"/a","start_s":"soon"}')).toEqual({
+      path: "/a",
+      start_s: "soon",
+    });
+  });
+
+  it("says how to call the tool when it can't be put right", () => {
+    expect(() => toolInput(tool, '{"path": ')).toThrow("Your arguments weren't valid JSON");
+    expect(() => toolInput(tool, '{"topic":"/a"}')).toThrow(
+      "Missing path. read takes: path (required), start_s, live, topics; you sent: topic.",
+    );
+    expect(() => toolInput(tool, "[1]")).toThrow("Tool arguments must be a JSON object");
+  });
+});
+
+describe("looksLikeTextToolCall", () => {
+  it("spots a tool call written as text, and not prose about a tool", () => {
+    expect(looksLikeTextToolCall('<tool_call>{"name": "echo"}</tool_call>', [echo])).toBe(true);
+    expect(looksLikeTextToolCall('{"name": "echo", "arguments": {}}', [echo])).toBe(true);
+    expect(looksLikeTextToolCall("I used echo to check.", [echo])).toBe(false);
+    expect(
+      looksLikeTextToolCall("A <tool_call> block is how some models call echo as text.", [echo]),
+    ).toBe(false);
+    // An answer that shows JSON naming a tool is still an answer.
+    expect(
+      looksLikeTextToolCall('The call was:\n```json\n{"name": "echo", "arguments": {}}\n```', [
+        echo,
+      ]),
+    ).toBe(false);
+    expect(looksLikeTextToolCall('<tool_call>{"name": "other"}</tool_call>', [echo])).toBe(false);
   });
 });
 
@@ -355,7 +456,8 @@ describe("usage", () => {
         total = addUsage(total, used);
       },
     });
-    expect(bodies[0]).toMatchObject({ usage: { include: true } });
+    // OpenRouter always reports usage now; the old opt-in field is gone.
+    expect(bodies[0]).not.toHaveProperty("usage");
     // The context is the latest request's size, not a sum.
     expect(total).toEqual({ tokens: 2170, cachedTokens: 1000, cost: 0.0025, contextTokens: 1120 });
   });
@@ -389,7 +491,7 @@ describe("zero data retention", () => {
       onHistory: () => {},
     });
     await expect(request).rejects.toThrow('"No data retention" filter');
-    expect(bodies[0]!.provider).toEqual({ zdr: true });
+    expect(bodies[0]!.provider).toEqual({ require_parameters: true, zdr: true });
   });
 });
 
@@ -401,13 +503,8 @@ describe("latestImageOnly", () => {
       { type: "image_url", image_url: { url } },
     ],
   });
-  const textOnly: ChatMessage = { role: "user", content: [{ type: "text", text: "Screenshot" }] };
-
-  it("keeps only the newest screenshot", () => {
-    expect(latestImageOnly([shot("old"), shot("new")], { vision: true })).toEqual([
-      textOnly,
-      shot("new"),
-    ]);
+  it("keeps only the newest screenshot, and drops the message of an older one", () => {
+    expect(latestImageOnly([shot("old"), shot("new")], { vision: true })).toEqual([shot("new")]);
   });
 
   it("keeps only the newest of two screenshots from one round", () => {
@@ -448,7 +545,7 @@ describe("latestImageOnly", () => {
     };
     expect(
       latestImageOnly([question, attachedImages, shot("old"), shot("new")], { vision: true }),
-    ).toEqual([question, attachedImages, textOnly, shot("new")]);
+    ).toEqual([question, attachedImages, shot("new")]);
     expect(latestImageOnly([question, attachedImages], { vision: false })).toEqual([question]);
     // A later question's images replace the earlier ones in what is sent.
     const later: ChatMessage = { role: "user", content: "And this one?" };
@@ -462,10 +559,7 @@ describe("latestImageOnly", () => {
   });
 
   it("sends no screenshots to a model without vision", () => {
-    expect(latestImageOnly([shot("old"), shot("new")], { vision: false })).toEqual([
-      textOnly,
-      textOnly,
-    ]);
+    expect(latestImageOnly([shot("old"), shot("new")], { vision: false })).toEqual([]);
   });
 });
 
@@ -554,6 +648,118 @@ describe("streaming", () => {
     expect(used).toEqual([{ tokens: 15, cachedTokens: 0, contextTokens: 15, cost: 0.001 }]);
   });
 
+  it("sends streamed reasoning blocks and call signatures back with the calls", async () => {
+    const bodies: { messages: Record<string, unknown>[] }[] = [];
+    const responses = [
+      streamed([
+        {
+          choices: [
+            {
+              delta: {
+                reasoning: "Th",
+                reasoning_details: [{ type: "reasoning.text", index: 0, text: "Th" }],
+              },
+            },
+          ],
+        },
+        {
+          choices: [
+            {
+              delta: {
+                reasoning: "ink",
+                reasoning_details: [
+                  { type: "reasoning.text", index: 0, text: "ink", signature: "s" },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "c1",
+                    function: { name: "echo", arguments: "{}" },
+                    extra_content: { google: { thought_signature: "g" } },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+        },
+      ]),
+      streamed([{ choices: [{ delta: { content: "Done" }, finish_reason: "stop" }] }]),
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(init?.body as string) as { messages: Record<string, unknown>[] });
+      return responses.shift()!;
+    });
+    await runOpenRouter({
+      apiKey: "test",
+      model: "test",
+      vision: false,
+      zdrOnly: false,
+      tools: [echo],
+      history: [{ role: "user", content: "hi" }],
+      signal: new AbortController().signal,
+      onHistory: () => {},
+    });
+    expect(bodies[1]!.messages[2]).toEqual({
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: "c1",
+          type: "function",
+          function: { name: "echo", arguments: "{}" },
+          extra_content: { google: { thought_signature: "g" } },
+        },
+      ],
+      reasoning_details: [{ type: "reasoning.text", index: 0, text: "Think", signature: "s" }],
+    });
+  });
+
+  it("reads reasoning_content, and sends it back under that name", async () => {
+    const bodies: { messages: Record<string, unknown>[] }[] = [];
+    const responses = [
+      streamed([
+        {
+          choices: [
+            {
+              delta: {
+                reasoning_content: "Hm",
+                tool_calls: [{ index: 0, id: "c1", function: { name: "echo", arguments: "{}" } }],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+        },
+      ]),
+      reply({ role: "assistant", content: "Done", reasoning_content: "ok" }),
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(init?.body as string) as { messages: Record<string, unknown>[] });
+      return responses.shift()!;
+    });
+    const history: ChatMessage[][] = [];
+    await runOpenRouter({
+      apiKey: "test",
+      model: "test",
+      vision: false,
+      zdrOnly: false,
+      tools: [echo],
+      history: [{ role: "user", content: "hi" }],
+      signal: new AbortController().signal,
+      onHistory: (h) => history.push(h),
+    });
+    expect(bodies[1]!.messages[2]).toMatchObject({ reasoning_content: "Hm" });
+    expect(history.at(-1)!.at(-1)).toMatchObject({ content: "Done", reasoning: "ok" });
+  });
+
   it("starts a new call for a new id when the server sends no index, and reads a last line without a newline", async () => {
     const event = (chunk: unknown) => `data: ${JSON.stringify(chunk)}\n\n`;
     const call = (id: string, args: string) => ({
@@ -626,6 +832,68 @@ describe("streaming", () => {
     });
   });
 
+  it("reads tool calls whose indices don't start at 0", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        streamed([
+          { choices: [{ delta: { content: "Let me check." } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [{ index: 1, id: "a", function: { name: "echo", arguments: "{}" } }],
+                },
+              },
+            ],
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(streamed([{ choices: [{ delta: { content: "done" } }] }]));
+    const history: ChatMessage[][] = [];
+    await runOpenRouter({
+      apiKey: "test",
+      model: "test",
+      vision: false,
+      zdrOnly: false,
+      tools: [echo],
+      history: [{ role: "user", content: "hi" }],
+      signal: new AbortController().signal,
+      onHistory: (h) => history.push(h),
+    });
+    expect(history.at(-1)![1]).toMatchObject({ tool_calls: [{ id: "a" }] });
+    expect(history.at(-1)!.at(-1)).toMatchObject({ role: "assistant", content: "done" });
+  });
+
+  it("keeps what was said but no half-streamed tool call when the stream fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      streamed([
+        { choices: [{ delta: { content: "Checking" } }] },
+        {
+          choices: [{ delta: { tool_calls: [{ index: 0, id: "a", function: { name: "echo" } }] } }],
+        },
+        { error: { message: "Provider went away" }, choices: [] },
+      ]),
+    );
+    const history: ChatMessage[][] = [];
+    await expect(
+      runOpenRouter({
+        apiKey: "test",
+        model: "test",
+        vision: false,
+        zdrOnly: false,
+        tools: [echo],
+        history: [{ role: "user", content: "hi" }],
+        signal: new AbortController().signal,
+        onHistory: (h) => history.push(h),
+      }),
+    ).rejects.toThrow("Provider went away");
+    // What was said stays, whether or not a frame showed it; the cut-off call goes.
+    expect(history.at(-1)).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "Checking", at: expect.any(Number) },
+    ]);
+  });
+
   it("fails with the provider's error sent mid-stream", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       streamed([
@@ -660,5 +928,60 @@ describe("apiMessage", () => {
       role: "user",
       content: "q",
     });
+  });
+
+  it("sends reasoning back with tool calls, where the server put it", () => {
+    const calls: ToolCall[] = [
+      {
+        id: "1",
+        type: "function",
+        function: { name: "echo", arguments: "{}" },
+        extra_content: { google: { thought_signature: "sig" } },
+      },
+    ];
+    const details = [{ type: "reasoning.encrypted", data: "x" }];
+    // OpenRouter's blocks win over the text, and carry Claude's and Gemini's signatures.
+    expect(
+      apiMessage({
+        role: "assistant",
+        content: null,
+        tool_calls: calls,
+        reasoning: "r",
+        reasoningKey: "reasoning",
+        reasoning_details: details,
+      }),
+    ).toEqual({ role: "assistant", content: null, tool_calls: calls, reasoning_details: details });
+    expect(
+      apiMessage({
+        role: "assistant",
+        content: null,
+        tool_calls: calls,
+        reasoning: "r",
+        reasoningKey: "reasoning_content",
+      }),
+    ).toEqual({ role: "assistant", content: null, tool_calls: calls, reasoning_content: "r" });
+  });
+});
+
+describe("trimOldToolResults", () => {
+  const result = (content: string): ChatMessage => ({ role: "tool", tool_call_id: "c", content });
+
+  it("cuts long results from before the latest question, and keeps the current ones whole", () => {
+    const long = "x".repeat(1000);
+    const [old, question, current] = trimOldToolResults([
+      result(long),
+      { role: "user", content: "next question" },
+      result(long),
+    ]);
+    expect(old).toEqual(
+      result(`${"x".repeat(300)}…(older result trimmed; call the tool again if needed)`),
+    );
+    expect(question).toEqual({ role: "user", content: "next question" });
+    expect(current).toEqual(result(long));
+  });
+
+  it("leaves short results alone", () => {
+    const history: ChatMessage[] = [result("short"), { role: "user", content: "q" }];
+    expect(trimOldToolResults(history)).toEqual(history);
   });
 });

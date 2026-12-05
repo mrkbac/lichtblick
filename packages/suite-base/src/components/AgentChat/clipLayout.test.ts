@@ -96,7 +96,7 @@ describe("parseClipRequest", () => {
     );
     expect(() =>
       parseClipRequest({ panels: [{ panel_id: "Image!a" }], panel_ids: ["Gauge!b"] }, LAYOUT),
-    ).toThrow("Pass panels or panel_ids, not both.");
+    ).toThrow("Pass panels only.");
   });
 
   it("rejects more panels than the format fits, saying how many do", () => {

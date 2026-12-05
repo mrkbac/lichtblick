@@ -34,6 +34,7 @@ import { useAppConfigurationValue } from "@lichtblick/suite-base/hooks/useAppCon
 
 import { EndpointEditor } from "./EndpointEditor";
 import { Endpoint, isLocalEndpoint, parseEndpoints } from "./endpoints";
+import { ACTIVITY_URL, CREDITS_URL } from "./openrouter";
 import {
   ENDPOINT_SETTING,
   ENDPOINTS_SETTING,
@@ -46,8 +47,6 @@ import {
 } from "./settingKeys";
 import { useAgentModel } from "./useAgentModel";
 
-const CREDITS_URL = "https://openrouter.ai/settings/credits";
-const ACTIVITY_URL = "https://openrouter.ai/activity";
 /** The "Answer with" value for OpenRouter; servers use their id */
 const OPENROUTER = "openrouter";
 

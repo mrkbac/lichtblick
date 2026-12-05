@@ -127,12 +127,12 @@ export function parseClipRequest(
 }
 
 const PANELS_HELP =
-  'List the clip\'s panels in panels, each {"panel_id": "Image!a1"} for a panel of the layout or {"paths": ["/topic"], "panel_type"?, "title"?} for one made just for the clip; or list layout panel ids in panel_ids.';
+  'List the clip\'s panels in panels, each {"panel_id": "Image!a1"} for a panel of the layout or {"paths": ["/topic"], "panel_type"?, "title"?} for one made just for the clip.';
 
 /** panels, else panel_ids (or the old panel_id), as small models write them. */
 function parseClipPanels(input: Record<string, unknown>): ClipPanel[] {
   if (input.panels != undefined && (input.panel_ids ?? input.panel_id) != undefined) {
-    throw new Error(`Pass panels or panel_ids, not both. ${PANELS_HELP}`);
+    throw new Error(`Pass panels only. ${PANELS_HELP}`);
   }
   const written = input.panels ?? input.panel_ids ?? input.panel_id;
   // One panel on its own, not in a list.

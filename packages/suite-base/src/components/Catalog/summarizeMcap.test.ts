@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { McapWriter, TempBuffer } from "@lichtblick/mcap-core";
+import { loadDecompressHandlers } from "@lichtblick/mcap-support";
 
 import { summarizeMcap } from "./summarizeMcap";
 import { renderThumbnail } from "./thumbnail";
@@ -11,6 +12,12 @@ vi.mock("./thumbnail", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./thumbnail")>()),
   renderThumbnail: vi.fn(async ({ format }: { format: string }) => `thumb:${format}`),
 }));
+
+// Real by default; one test makes the handler load fail.
+vi.mock("@lichtblick/mcap-support", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@lichtblick/mcap-support")>();
+  return { ...actual, loadDecompressHandlers: vi.fn(actual.loadDecompressHandlers) };
+});
 
 const SEC = 1_000_000_000n;
 const NOW_MS = Date.UTC(2026, 10, 1);
@@ -134,6 +141,13 @@ describe("summarizeMcap", () => {
     await expect(summarizeMcap(file, NOW_MS)).resolves.toEqual({
       noSummary: true,
     });
+  });
+
+  it("fails, instead of reporting no summary, when the decompressors can't load", async () => {
+    // Without a summary this file would be { noSummary: true }; a failed load must not hide behind that.
+    const file = await writeMcap([t0], { summary: false });
+    vi.mocked(loadDecompressHandlers).mockRejectedValueOnce(new Error("chunk load failed"));
+    await expect(summarizeMcap(file, NOW_MS)).rejects.toThrow("chunk load failed");
   });
 
   it("reports a cut-off file as having no summary, not as an error", async () => {

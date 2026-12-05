@@ -197,11 +197,12 @@ export function kindLabel(value: unknown): string {
 
 /**
  * Checks new config values against the panel's current config, which holds its defaults once it
- * has loaded: values must be of the same kinds as the current ones, in nested objects too. Array items
- * aren't checked: they can differ in kind (a tab's layout is a panel id or a split). `adds` is whether the change brings top-level keys the config
- * lacks, which only the panel itself can say it understood, by showing them in its settings. New
- * keys deeper down are not counted: entries of a known key (a topic not yet loaded, an optional
- * key of a tab) are the panel's own business, and many panels draw them only once data arrives.
+ * has loaded: values must be of the same kinds as the current ones, in nested objects too. Array
+ * items aren't checked here: a Tab panel's tabs are checked by update_panel_config. `adds` is
+ * whether the change brings top-level keys the config lacks, which only the panel itself can say
+ * it understood, by showing them in its settings. New keys deeper down are not counted: entries of
+ * a known key (a topic not yet loaded, an optional key of a tab) are the panel's own business, and
+ * many panels draw them only once data arrives.
  */
 export function checkConfigChange(
   current: Readonly<Record<string, unknown>>,

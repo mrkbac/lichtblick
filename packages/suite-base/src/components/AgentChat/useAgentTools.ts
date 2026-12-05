@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { useContext, useEffect, useMemo, useRef } from "react";
+import { useContext, useMemo } from "react";
 
+import { useLatest } from "@lichtblick/hooks";
 import {
   useMessagePipelineGetter,
   useMessagePipelineSubscribe,
@@ -31,10 +32,7 @@ export function useAgentTools({ vision }: { vision: boolean }): AgentTool[] {
   const { setSelectedPanelIds } = useSelectedPanels();
   const { openPanelSettings } = useWorkspaceActions();
   const scriptStates = useUserScriptState((store) => store.state.scriptStates);
-  const scriptStatesRef = useRef(scriptStates);
-  useEffect(() => {
-    scriptStatesRef.current = scriptStates;
-  }, [scriptStates]);
+  const scriptStatesRef = useLatest(scriptStates);
   return useMemo(
     () => [
       ...createAgentTools(getPipeline),
@@ -61,6 +59,7 @@ export function useAgentTools({ vision }: { vision: boolean }): AgentTool[] {
       openPanelSettings,
       panelCatalog,
       panelState,
+      scriptStatesRef,
       setSelectedPanelIds,
       subscribePipeline,
       vision,

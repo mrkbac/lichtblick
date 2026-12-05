@@ -17,7 +17,12 @@ export type Endpoint = {
   vision: boolean;
   /** Most tokens one answer may use, thinking included; DEFAULT_MAX_TOKENS when unset */
   maxTokens?: number;
+  /** The server's context window in tokens, for the meter and the too-small warning; unknown when unset */
+  contextTokens?: number;
 };
+
+/** Below this the system prompt, tools and a few results don't fit (Ollama's default is 4096 or less). */
+export const MIN_CONTEXT_TOKENS = 32768;
 
 /**
  * Servers pick their own limit when a request names none, and some pick one far too low for an

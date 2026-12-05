@@ -127,13 +127,36 @@ export function compact(value: unknown, depth = 0): unknown {
   );
 }
 
-export function capText(text: string): string {
+/**
+ * Whether `value` holds something compact() cut, which can't be written back as it is. A bare "…"
+ * or `<Uint8Array length N>` counts only nested in a list or object: alone it may be the user's
+ * own text, e.g. a title.
+ */
+export function isCompacted(value: unknown): boolean {
+  if (typeof value === "string") {
+    return /…\(\d+ (more, \d+ total|chars)\)$/.test(value);
+  }
+  return value != undefined && typeof value === "object" && Object.values(value).some(isCutItem);
+}
+
+function isCutItem(value: unknown): boolean {
+  return (
+    (typeof value === "string" && (value === "…" || /^<\w+Array length \d+>$/.test(value))) ||
+    isCompacted(value)
+  );
+}
+
+/** Cut a result that's too long, with `hint` saying how this tool gets the rest. */
+export function capText(text: string, hint = "narrow the time range or the message path"): string {
   return text.length > MAX_RESULT_CHARS
-    ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(cut at ${MAX_RESULT_CHARS} of ${text.length} chars: narrow the time range or the message path)`
+    ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(cut at ${MAX_RESULT_CHARS} of ${text.length} chars: ${hint})`
     : text;
 }
 
-const round = (n: number) => Math.round(n * 1000) / 1000;
+/** Description of every `time_s` parameter */
+export const TIME_S = "Seconds since recording start";
+
+export const round = (n: number): number => Math.round(n * 1000) / 1000;
 
 const REMOTE_SOURCE = "remote-file";
 
@@ -215,6 +238,14 @@ export function numberArg(input: Record<string, unknown>, key: string): number |
   return value;
 }
 
+export function requiredNumber(input: Record<string, unknown>, key: string): number {
+  const value = numberArg(input, key);
+  if (value == undefined) {
+    throw new Error(`${key} must be a number`);
+  }
+  return value;
+}
+
 export function stringArg(input: Record<string, unknown>, key: string): string {
   const value = input[key];
   if (typeof value !== "string" || value.length === 0) {
@@ -233,6 +264,21 @@ export function stringList(input: Record<string, unknown>, key: string): string[
     throw new Error(`${key} must be a non-empty list of strings`);
   }
   return value;
+}
+
+/**
+ * A value models were asked to send as text, read as JSON ("2.5", "true", "[1,0,0]"); the value as
+ * it is when it isn't text or isn't JSON.
+ */
+export function parseJsonText(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
+  }
 }
 
 export function optionalString(input: Record<string, unknown>, key: string): string | undefined {
@@ -275,8 +321,10 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
     }
     return data;
   }
-  const rel = (time: Time) => round(toSec(subtract(time, activeData().startTime)));
-  const abs = (seconds: number) => add(activeData().startTime, fromSec(seconds));
+  // A live source's start moves as its history drops old messages: a read takes `start` once,
+  // so its range and the times it reports share one origin.
+  const rel = (time: Time, start = activeData().startTime) => round(toSec(subtract(time, start)));
+  const abs = (seconds: number, start = activeData().startTime) => add(start, fromSec(seconds));
 
   /**
    * Throws when a path of plain fields steps over an array, e.g. /odom.points.x, which reads
@@ -357,7 +405,10 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
             : ""
         }`,
       );
-      return capText(lines.join("\n"));
+      return capText(
+        lines.join("\n"),
+        "get_schema and get_messages work for any topic you already know",
+      );
     },
   };
 
@@ -402,7 +453,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
           }
         }
       }
-      return capText(lines.join("\n"));
+      return capText(lines.join("\n"), "read a nested schema by its own name for the rest");
     },
   };
 
@@ -419,10 +470,18 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string" },
+        path: {
+          type: "string",
+          description: 'Message path, e.g. "/odom.twist.twist.linear.x" or "/odom"',
+        },
         start_s: { type: "number", description: "Seconds since start; default 0" },
         end_s: { type: "number", description: "Seconds since start; default the end" },
-        limit: { type: "number", description: `Values returned, default ${DEFAULT_LIMIT}` },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: MAX_LIMIT,
+          description: `Values returned, default ${DEFAULT_LIMIT}`,
+        },
       },
       required: ["path"],
       additionalProperties: false,
@@ -434,11 +493,15 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       const endS = numberArg(input, "end_s") ?? toSec(subtract(data.endTime, data.startTime));
       const limit = Math.min(MAX_LIMIT, Math.max(1, numberArg(input, "limit") ?? DEFAULT_LIMIT));
       const iterator = getPipeline().getBatchIterator(parsed.topicName, {
-        start: abs(startS),
-        end: abs(endS),
+        start: abs(startS, data.startTime),
+        end: abs(endS, data.startTime),
+        // Live: what the player keeps of the session; recordings ignore it.
+        liveHistory: true,
       });
       if (!iterator) {
-        throw new Error("This data source can't read a time range (live sources can't)");
+        throw new Error(
+          "This data source can't read a time range (a live source without kept history can't)",
+        );
       }
 
       // One sample per bucket keeps the samples spread over the range without knowing the count.
@@ -457,7 +520,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
             continue;
           }
           read++;
-          const t = rel(result.msgEvent.receiveTime);
+          const t = rel(result.msgEvent.receiveTime, data.startTime);
           const values = simpleGetMessagePathDataItems(result.msgEvent, parsed);
           // Until a message has a value: the first may just lack an optional field.
           if (!sawValue) {
@@ -510,13 +573,16 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       "The latest message on the path's topic at or before a time, with the path applied. Does not move the playhead.",
     inputSchema: {
       type: "object",
-      properties: { path: { type: "string" }, time_s: { type: "number" } },
+      properties: {
+        path: { type: "string", description: 'Message path, e.g. "/odom.pose.pose.position"' },
+        time_s: { type: "number", description: TIME_S },
+      },
       required: ["path", "time_s"],
       additionalProperties: false,
     },
     run: async (input, signal) => {
       const parsed = parsePath(stringArg(input, "path"));
-      const time = numberArg(input, "time_s") ?? 0;
+      const time = requiredNumber(input, "time_s");
       const event = await getPipeline().getMessageAtTime(parsed.topicName, abs(time), signal);
       if (!event) {
         return "No message at or before that time (or this source can't look one up).";
@@ -528,6 +594,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       const value = values.length === 1 ? values[0] : values;
       return capText(
         `t=${rel(event.receiveTime)} s: ${JSON.stringify(compact(value), undefined, 1)}`,
+        "use a field path instead of the whole message",
       );
     },
   };
@@ -535,10 +602,17 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
   const timing: AgentTool = {
     name: "get_topic_timing",
     description:
-      "Timing health of topics: message count, typical interval, the largest gaps between consecutive messages (with times), and how many gaps exceed 1.5x the typical interval. Reads timestamps only, so it is cheap even for images and point clouds. Use it for dropouts, gaps, stalls and rate questions.",
+      "Timing of 1 to 3 named topics: message count, typical interval, the largest gaps between consecutive messages (with times), and how many gaps exceed 1.5x the typical interval. Reads timestamps only, so it is cheap even for images and point clouds. Use it for dropouts, gaps, stalls and rate questions about specific topics; for the health of the whole recording use check_recording.",
     inputSchema: {
       type: "object",
-      properties: { topics: { type: "array", items: { type: "string" } } },
+      properties: {
+        topics: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          description: 'Topic names, e.g. ["/odom"]',
+        },
+      },
       required: ["topics"],
       additionalProperties: false,
     },
@@ -552,11 +626,13 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
         throw new Error("topics must be a non-empty list of topic names");
       }
       const lines: string[] = [];
+      const origin = activeData().startTime;
       for (const topic of topics) {
         const pipeline = getPipeline();
         // Without decoding when the source can; user-script outputs need the decoding reader.
         const iterator =
-          pipeline.getInspectionIterator?.([topic]) ?? pipeline.getBatchIterator(topic);
+          pipeline.getInspectionIterator?.([topic]) ??
+          pipeline.getBatchIterator(topic, { liveHistory: true });
         if (!iterator) {
           lines.push(`${topic}: this data source can't read a time range`);
           continue;
@@ -568,7 +644,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
               break;
             }
             if (result.type === "message-event") {
-              times.push(toSec(subtract(result.msgEvent.receiveTime, activeData().startTime)));
+              times.push(toSec(subtract(result.msgEvent.receiveTime, origin)));
             }
           }
         } finally {
@@ -592,7 +668,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
           ].join("; "),
         );
       }
-      return capText(lines.join("\n"));
+      return capText(lines.join("\n"), "ask for fewer topics per call");
     },
   };
 
@@ -602,7 +678,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
     description: "Move the playhead so every panel shows that moment.",
     inputSchema: {
       type: "object",
-      properties: { time_s: { type: "number" } },
+      properties: { time_s: { type: "number", description: TIME_S } },
       required: ["time_s"],
       additionalProperties: false,
     },
@@ -611,7 +687,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       if (!seekPlayback) {
         throw new Error("This data source can't seek");
       }
-      const time = numberArg(input, "time_s") ?? 0;
+      const time = requiredNumber(input, "time_s");
       seekPlayback(abs(time));
       return `Playhead at ${time} s`;
     },
@@ -623,18 +699,21 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
     description: "Start or pause playback.",
     inputSchema: {
       type: "object",
-      properties: { playing: { type: "boolean" } },
+      properties: { playing: { type: "boolean", description: "true plays, false pauses" } },
       required: ["playing"],
       additionalProperties: false,
     },
     run: async (input) => {
+      if (typeof input.playing !== "boolean") {
+        throw new Error("playing must be true or false");
+      }
       const { startPlayback, pausePlayback } = getPipeline();
-      const action = input.playing === true ? startPlayback : pausePlayback;
+      const action = input.playing ? startPlayback : pausePlayback;
       if (!action) {
         throw new Error("This data source has no playback controls");
       }
       action();
-      return input.playing === true ? "Playing" : "Paused";
+      return input.playing ? "Playing" : "Paused";
     },
   };
 
@@ -651,7 +730,10 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       type: "object",
       properties: {
         paths: { type: "array", items: { type: "string" }, description: "Message paths to read" },
-        code: { type: "string" },
+        code: {
+          type: "string",
+          description: "Source defining process(value, path, t) and finish(), as described above",
+        },
         start_s: { type: "number", description: "Seconds since start; default 0" },
         end_s: { type: "number", description: "Seconds since start; default the end" },
       },
@@ -676,11 +758,14 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
       async function* items(): AsyncGenerator<AnalysisItem[]> {
         for (const [i, path] of parsed.entries()) {
           const iterator = getPipeline().getBatchIterator(path.topicName, {
-            start: abs(startS),
-            end: abs(endS),
+            start: abs(startS, data.startTime),
+            end: abs(endS, data.startTime),
+            liveHistory: true,
           });
           if (!iterator) {
-            throw new Error("This data source can't read a time range (live sources can't)");
+            throw new Error(
+              "This data source can't read a time range (a live source without kept history can't)",
+            );
           }
           let batch: AnalysisItem[] = [];
           let batchBytes = 0;
@@ -698,7 +783,7 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
                 );
               }
               read++;
-              const t = rel(result.msgEvent.receiveTime);
+              const t = rel(result.msgEvent.receiveTime, data.startTime);
               for (const value of simpleGetMessagePathDataItems(result.msgEvent, path)) {
                 batch.push({ path: paths[i]!, t, value });
                 batchBytes += approxBytes(value);
@@ -720,7 +805,10 @@ export function createAgentTools(getPipeline: () => MessagePipelineContext): Age
         }
       }
       const result = await runInSandbox(code, items(), signal, ANALYSIS_TIMEOUT_MS);
-      return capText(`${read} messages read. Result: ${result}`);
+      return capText(
+        `${read} messages read. Result: ${result}`,
+        "return a smaller result from finish()",
+      );
     },
   };
 
