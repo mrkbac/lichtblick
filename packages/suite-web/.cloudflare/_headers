@@ -10,6 +10,12 @@
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: credentialless
 
+# The page other sites embed with the embed SDK: any site may frame it
+/embed
+    ! X-Frame-Options
+    ! Content-Security-Policy
+    Content-Security-Policy: base-uri 'self'; frame-ancestors *
+
 # Build files with a content hash in their name never change: cache them for a year without
 # revalidating, so unchanged chunks (Monaco, TypeScript, MapLibre, ...) survive deploys.
 # Unhashed files keep Cloudflare's default (revalidate on every load).

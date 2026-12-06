@@ -314,8 +314,8 @@ export function crateBoxes(
 }
 
 export const LIDAR_MOUNT = { forward: 0.25, height: 0.42 };
-const LIDAR_RINGS = 16;
-const LIDAR_BEAMS = 360;
+export const LIDAR_RINGS = 16;
+export const LIDAR_BEAMS = 360;
 
 /** One sweep as [x, y, z, intensity] in the lidar's own frame (x forward, z up). */
 export function lidarSweep(pose: Pose): number[][] {

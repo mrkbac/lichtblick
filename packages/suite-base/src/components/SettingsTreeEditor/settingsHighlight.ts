@@ -6,6 +6,8 @@ import { keyframes } from "tss-react";
 import { makeStyles } from "tss-react/mui";
 import { create } from "zustand";
 
+import type { Immutable, SettingsTree } from "@digitalis/suite";
+
 /** How long a highlighted settings row stays marked. */
 export const HIGHLIGHT_MS = 4000;
 
@@ -48,6 +50,14 @@ export const useHighlightStyles = makeStyles()((theme) => ({
  * highlight is for, so rows with the same path in other trees never match.
  */
 export const SettingsHighlightContext = createContext<readonly string[] | undefined>(undefined);
+
+/**
+ * Picks the row to highlight from the panel's current tree, for a host that points at rows by
+ * label rather than path (the panel guide's demo steps). The store above wins when it is set.
+ */
+export const SettingsHighlightPickerContext = createContext<
+  ((nodes: Immutable<SettingsTree["nodes"]>) => readonly string[] | undefined) | undefined
+>(undefined);
 
 /** Whether the row at `path` is the highlighted one. */
 export function useIsHighlighted(path: readonly string[]): boolean {

@@ -402,6 +402,9 @@ importers:
       '@foxglove/electron-socket':
         specifier: 2.1.1
         version: 2.1.1(electron@45.6.1)
+      '@foxglove/embed':
+        specifier: 0.111.0
+        version: 0.111.0
       '@foxglove/extension':
         specifier: 3.6.0
         version: 3.6.0
@@ -1893,6 +1896,9 @@ packages:
     resolution: {integrity: sha512-qDMf2r3Tht5csxCrr+M4Ob7uY2ucuvBsCrwC4N4PW/9ZHE/McQEDjmrNsYJ250eq5grEGZxiYvhkGeRBj5H+Bw==}
     peerDependencies:
       electron: '>=12'
+
+  '@foxglove/embed@0.111.0':
+    resolution: {integrity: sha512-lYIN+O4cVRq6Q5CLHFm0dTfZW+YW50NHDhp1uZLotvN1UHNE9qcDZs8MCRqSl4yTZ7UjH/kou8atNHIElLoZpw==}
 
   '@foxglove/extension@3.6.0':
     resolution: {integrity: sha512-/Ct124FICMRZtjR3hFMxZRCl0cQxZfAEXAW8vdx28zRS14YMZ6SHLN2wVxWvs5GM3XTGsDV4Q4wjmC3xkljI1g==}
@@ -8906,6 +8912,8 @@ snapshots:
       dns-packet: 5.6.1
       electron: 45.6.1
       eventemitter3: 4.0.7
+
+  '@foxglove/embed@0.111.0': {}
 
   '@foxglove/extension@3.6.0': {}
 

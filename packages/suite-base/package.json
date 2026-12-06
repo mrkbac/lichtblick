@@ -63,6 +63,7 @@
     "@foxglove/comlink": "4.4.3",
     "@foxglove/crc": "1.0.1",
     "@foxglove/electron-socket": "2.1.1",
+    "@foxglove/embed": "0.111.0",
     "@foxglove/extension": "3.6.0",
     "@foxglove/message-definition": "0.5.0",
     "@foxglove/ros1": "3.0.1",

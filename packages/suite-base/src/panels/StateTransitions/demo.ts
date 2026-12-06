@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { PanelDemo } from "@digitalis/suite-base/components/PanelDocs/PanelDocs";
-import { worldFixture } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
+import { world } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
 
 import { DEMO_MODE } from "./docs";
 import type { StateTransitionConfig } from "./types";
@@ -12,7 +12,7 @@ const config: Partial<StateTransitionConfig> = {
 
 const demo: PanelDemo = {
   caption: "The demo robot's mode and battery while it waits, drives a lap, docks and charges.",
-  fixture: worldFixture(),
+  data: world(),
   config,
 };
 export default demo;

@@ -83,8 +83,6 @@
       "entry": [
         // Bundled by rspack.config.ts
         "src/entrypoint.tsx",
-        // Hydrates the pre-rendered panel guide pages (docsEntrypoint in rspack.config.ts)
-        "src/docsEntrypoint.tsx",
         // Loaded into the generated service worker by workbox importScripts (rspackConfigs.ts)
         "public/view-link-redirect.js"
       ],

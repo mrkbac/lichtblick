@@ -66,7 +66,7 @@ import {
   toExportTopics,
 } from "./exportRecording";
 import { parseTimeInput } from "./parseTimeInput";
-import { useTrimStore } from "./trimStore";
+import { useTrimStoreApi } from "./trimStore";
 
 const NS_PER_SEC = 1e9;
 
@@ -182,7 +182,8 @@ function ExportForm({
   const recordingEnd = reader.statistics?.messageEndTime ?? recordingStart;
   const rows = useMemo(() => getTopicRows(reader), [reader]);
 
-  // The range is shared with the timeline's trim handles.
+  // The range is shared with the timeline's trim handles of this workspace.
+  const useTrimStore = useTrimStoreApi();
   const clampNs = (ns: bigint) =>
     ns < recordingStart ? recordingStart : ns > recordingEnd ? recordingEnd : ns;
   const startNs = clampNs(useTrimStore((state) => state.start) ?? recordingStart);

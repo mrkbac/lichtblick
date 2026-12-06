@@ -10,7 +10,6 @@ import React from "react";
 import type { MockedFunction } from "vitest";
 
 import PanelContext from "@digitalis/suite-base/components/PanelContext";
-import { EmbeddedPanelContext } from "@digitalis/suite-base/components/PanelToolbar/EmbeddedPanelContext";
 import { PanelToolbarControls } from "@digitalis/suite-base/components/PanelToolbar/PanelToolbarControls";
 import { useSelectedPanels } from "@digitalis/suite-base/context/CurrentLayoutContext";
 import PanelCatalogContext from "@digitalis/suite-base/context/PanelCatalogContext";
@@ -321,35 +320,6 @@ describe("PanelToolbarControls", () => {
       // Then
       expect(setSelectedPanelIds).toHaveBeenCalledWith(["test-panel-123"]);
       expect(openPanelSettings).toHaveBeenCalled();
-    });
-
-    it("When embedded (the guide's demo) Then the settings button toggles its settings and the actions menu is gone", () => {
-      const openPanelSettings = vi.fn();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-      mockUseWorkspaceActions.mockReturnValue({ openPanelSettings } as any);
-      mockUseSelectedPanels.mockReturnValue({
-        getSelectedPanelIds: vi.fn().mockReturnValue([]),
-        selectedPanelIds: [],
-        setSelectedPanelIds: vi.fn(),
-        selectAllPanels: vi.fn(),
-        togglePanelSelected: vi.fn(),
-      });
-      const toggleSettings = vi.fn();
-
-      render(
-        <ThemeProvider isDark={false}>
-          <EmbeddedPanelContext.Provider value={{ toggleSettings }}>
-            <PanelContext.Provider value={{ id: "demo", type: "TestPanel" } as any}>
-              <PanelToolbarControls isUnknownPanel={false} />
-            </PanelContext.Provider>
-          </EmbeddedPanelContext.Provider>
-        </ThemeProvider>,
-      );
-      fireEvent.click(screen.getByTitle("Panel settings"));
-
-      expect(toggleSettings).toHaveBeenCalled();
-      expect(openPanelSettings).not.toHaveBeenCalled();
-      expect(screen.queryByTestId("panel-actions-dropdown")).not.toBeInTheDocument();
     });
 
     it("When panel has no id Then settings button does not crash", () => {

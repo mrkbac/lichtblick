@@ -18,9 +18,9 @@ const docs: PanelDocs = {
       intro:
         "Needs a live connection that supports services, e.g. Rosbridge or Foxglove WebSocket.",
       steps: [
-        "Set **Service name** to e.g. `/set_bool`.",
+        "Set **Service name** to e.g. `/lights/set_enabled`.",
         "Fill in the request, e.g. `data` = `true`.",
-        "Click **Call service /set_bool**.",
+        "Click **Call service /lights/set_enabled**.",
         "Read the reply under **Response**.",
       ],
     },

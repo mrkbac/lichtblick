@@ -17,7 +17,7 @@ const docs: PanelDocs = {
       title: "Publish a message",
       intro: "Needs a live connection that can publish, e.g. Rosbridge or Foxglove WebSocket.",
       steps: [
-        "Set **Topic** to e.g. `/chatter`.",
+        "Set **Topic** to e.g. `/robot/say`.",
         "Set **Message schema** to e.g. `std_msgs/String`.",
         "Fill in the fields, e.g. `data` = `hello`.",
         "Click **Publish**.",

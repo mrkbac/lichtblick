@@ -9,6 +9,7 @@ import { makeStyles } from "tss-react/mui";
 
 import { PANEL_TOOLBAR_HEIGHT } from "@digitalis/suite-base/components/PanelToolbar/constants";
 import Stack from "@digitalis/suite-base/components/Stack";
+import { usePlayerSelection } from "@digitalis/suite-base/context/PlayerSelectionContext";
 import { useWorkspaceActions } from "@digitalis/suite-base/context/Workspace/useWorkspaceActions";
 
 import { usePlayerStatus, useRetrySource } from "./usePlayerStatus";
@@ -60,6 +61,8 @@ export function PanelPlayerState(): React.ReactNode {
   const status = usePlayerStatus();
   const retry = useRetrySource();
   const { dialogActions, sidebarActions } = useWorkspaceActions();
+  // None where the page picks the data (embeds, the panel guide): nothing for the user to open.
+  const canOpen = usePlayerSelection().availableSources.length > 0;
 
   const showDetails = () => {
     sidebarActions.left.setOpen(true);
@@ -74,16 +77,18 @@ export function PanelPlayerState(): React.ReactNode {
           <Typography variant="body2" color="text.secondary">
             {t("noSource")}
           </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            className={classes.extra}
-            onClick={() => {
-              dialogActions.dataSource.open("start");
-            }}
-          >
-            {t("openSource")}
-          </Button>
+          {canOpen && (
+            <Button
+              size="small"
+              variant="outlined"
+              className={classes.extra}
+              onClick={() => {
+                dialogActions.dataSource.open("start");
+              }}
+            >
+              {t("openSource")}
+            </Button>
+          )}
         </>
       );
       break;

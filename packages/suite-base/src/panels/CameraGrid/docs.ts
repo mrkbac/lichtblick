@@ -46,6 +46,7 @@ const docs: PanelDocs = {
         tiles: DEMO_CAMERAS.map((topic) => ({
           ...makeTile(topic),
           rotation: topic === DEMO_UPSIDE_DOWN ? 180 : 0,
+          annotationTopics: topic === WORLD.frontCamera ? [WORLD.detections] : [],
         })),
       } satisfies Partial<CameraGridConfig>,
     },

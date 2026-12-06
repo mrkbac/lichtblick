@@ -106,13 +106,13 @@ const startupBudgetPlugin: RspackPluginInstance = {
 };
 
 /**
- * The page `pnpm docs:build` fills with each pre-rendered guide page: the docs entry's scripts,
+ * The page `pnpm docs:build` fills with each pre-rendered guide page: the app entry's scripts,
  * and placeholders for the page's title, description, styles and markup.
  */
 function docsShell(productName: string) {
   return new rspack.HtmlRspackPlugin({
     filename: "docs/_shell.html",
-    chunks: ["docs"],
+    chunks: ["main"],
     minify: false,
     templateContent: `<!doctype html>
 <html lang="en">
@@ -141,8 +141,11 @@ export type ConfigParams = {
   /** Directory to find `entrypoint` and `tsconfig.json`. */
   contextPath: string;
   entrypoint: string;
-  /** The panel guide's pages (`/docs/*`), pre-rendered by `pnpm docs:build` and hydrated by this. */
-  docsEntrypoint?: string;
+  /**
+   * Emit the page `pnpm docs:build` pre-renders the panel guide (`/docs/*`) into. It loads the
+   * app's entry, which hydrates the guide instead of starting the app, so both share every chunk.
+   */
+  panelGuide?: boolean;
   outputPath: string;
   /** Source map (`devtool`) setting to use for production builds */
   prodSourceMap: Configuration["devtool"];
@@ -177,42 +180,6 @@ const devServer: DevServer = {
           },
   },
 };
-
-/**
- * The panel guide's pages, in a compiler of their own: in the app's compilation, split chunks
- * shared with the guide would cut the app's startup into more, smaller files. Runs after `main`,
- * whose `output.clean` would otherwise remove the guide's files. Asset names are content hashed,
- * so files both compilers emit (fonts, shared code) are identical.
- */
-export const docsConfig =
-  (params: ConfigParams & { docsEntrypoint: string }) =>
-  (env: unknown, argv: RspackArgv): Configuration => {
-    const isDev = argv.mode === "development";
-    const appConfig = makeConfig(env, argv, {
-      version: params.version,
-      product: params.product,
-    });
-    return {
-      ...appConfig,
-      name: "docs",
-      dependencies: ["main"],
-      target: "web",
-      context: params.contextPath,
-      entry: { docs: params.docsEntrypoint },
-      devtool: isDev ? "eval-cheap-module-source-map" : params.prodSourceMap,
-      output: {
-        publicPath: "auto",
-        filename: isDev ? "[name].js" : "[name].[contenthash].js",
-        path: params.outputPath,
-        clean: false,
-      },
-      plugins: [
-        new rspack.DefinePlugin({ TAILSCALE_WASM_ASSET: JSON.stringify(tailscaleAsset) }),
-        ...(appConfig.plugins ?? []),
-        docsShell(params.product.name),
-      ],
-    };
-  };
 
 export const mainConfig =
   (params: ConfigParams) =>
@@ -288,6 +255,9 @@ export const mainConfig =
                 /\/chrome-extension-privacy(\.html)?(\?|$)/,
                 // the panel guide's pre-rendered pages
                 /^\/docs(\/|\?|$)/,
+                // the embed page: the server's response lets other sites frame it, the cached
+                // index.html doesn't
+                /^\/embed(\/|\?|$)/,
               ],
               // their fetch listeners run before workbox's (see SW_IMPORT_SCRIPTS)
               importScripts: SW_IMPORT_SCRIPTS,
@@ -385,7 +355,6 @@ export const mainConfig =
       context: params.contextPath,
       entry: {
         main: params.entrypoint,
-        ...(params.docsEntrypoint != undefined && { docs: params.docsEntrypoint }),
       },
       devtool: isDev ? "eval-cheap-module-source-map" : params.prodSourceMap,
       devServer,
@@ -442,7 +411,7 @@ export const mainConfig =
             })),
           ],
         }),
-        ...(params.docsEntrypoint != undefined ? [docsShell(params.product.name)] : []),
+        ...(params.panelGuide === true ? [docsShell(params.product.name)] : []),
         new rspack.HtmlRspackPlugin({
           chunks: ["main"],
           // Minifying would strip the default layout placeholder comment below

@@ -8,6 +8,8 @@ export const useStyles = makeStyles()((theme) => ({
     display: "flex",
     flexDirection: "column",
     padding: theme.spacing(0.5, 1, 1, 1),
+    // Keeps its height in a flex column of panels.
+    flexShrink: 0,
     position: "relative",
     backgroundColor: theme.palette.background.paper,
     borderTop: `1px solid ${theme.palette.divider}`,

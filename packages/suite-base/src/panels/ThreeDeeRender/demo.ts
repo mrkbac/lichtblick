@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { PanelDemo } from "@digitalis/suite-base/components/PanelDocs/PanelDocs";
-import { worldFixture } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
+import { world } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
 
 import type { RendererConfig } from "./IRenderer";
 import { DEMO_POINTS_TOPIC } from "./docs";
@@ -39,7 +39,7 @@ const config: Partial<RendererConfig> = {
 const demo: PanelDemo = {
   caption:
     "The demo robot's last lidar sweep on its dock: the yard's walls, the painted lane and five crates.",
-  fixture: worldFixture({ show: [DEMO_POINTS_TOPIC] }),
+  data: world(),
   config,
 };
 export default demo;

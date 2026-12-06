@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { PanelDemo } from "@digitalis/suite-base/components/PanelDocs/PanelDocs";
-import { worldFixture } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
+import { world } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
 import { WORLD } from "@digitalis/suite-base/components/PanelDocs/demoWorld/topics";
 
 import type { PublishConfig } from "./types";
@@ -14,8 +14,10 @@ const config: PublishConfig = {
 };
 
 const demo: PanelDemo = {
-  caption: "The demo robot's connection accepts messages; nothing leaves this page.",
-  fixture: worldFixture(),
+  caption:
+    "Messages go to the demo robot and come back in Raw Messages beside it; nothing leaves this page.",
+  data: world({ live: true }),
+  beside: { "RawMessages!echo": { topicPath: WORLD.say } },
   config,
 };
 export default demo;

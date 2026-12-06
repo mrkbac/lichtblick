@@ -197,6 +197,8 @@ export async function inspectTopics(
   const startNs = toNanoSec(start);
   const durationNs = toNanoSec(end) - startNs;
   let processed = 0;
+  // By time, not count: one message may cost a lazy payload build, so counts don't bound blocking.
+  let yieldAt = performance.now() + 50;
   for await (const item of iterator) {
     signal.throwIfAborted();
     if (item.type === "alert") {
@@ -218,9 +220,11 @@ export async function inspectTopics(
     const bucket =
       durationNs > 0n ? Number(((timeNs - startNs) * BigInt(BUCKET_COUNT)) / durationNs) : 0;
     state.result.buckets[Math.min(BUCKET_COUNT - 1, bucket)]!++;
-    if (++processed % 2000 === 0) {
+    processed++;
+    if (performance.now() >= yieldAt) {
       onProgress(processed);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      yieldAt = performance.now() + 50;
     }
   }
   signal.throwIfAborted();

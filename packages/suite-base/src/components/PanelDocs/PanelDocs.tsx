@@ -24,12 +24,13 @@ import type { Immutable, SettingsTreeNodes } from "@digitalis/suite";
 import { PanelButton, PanelButtonPreview } from "@digitalis/suite-base/components/PanelButton";
 import { useHighlightStyles } from "@digitalis/suite-base/components/SettingsTreeEditor/settingsHighlight";
 import { PanelInfo, usePanelCatalog } from "@digitalis/suite-base/context/PanelCatalogContext";
+import type { GlobalVariables } from "@digitalis/suite-base/hooks/useGlobalVariables";
 import type { DocumentedNodes } from "@digitalis/suite-base/panels/shared/documentedSettings";
-import type { Fixture } from "@digitalis/suite-base/stories/PanelSetup";
 import { shortcutRows } from "@digitalis/suite-base/util/keyboardShortcuts";
 import { customTypography } from "@digitalis/theme";
 
 import { usePanelGuideStore } from "./PanelGuide";
+import type { DemoData } from "./demoPlayer";
 
 const log = Log.getLogger(__filename);
 
@@ -155,8 +156,11 @@ export function stepSettingsPaths(
 export type PanelDemo = {
   /** What the sample data is, so the reader knows what to look for. */
   caption: string;
-  fixture: Fixture;
+  data: DemoData;
   config: Record<string, unknown>;
+  globalVariables?: GlobalVariables;
+  /** Panels shown to the right of the demo's panel, by panel id ("Type!id"), with their configs. */
+  beside?: Record<string, Record<string, unknown>>;
 };
 
 /**
@@ -633,7 +637,8 @@ export function PanelDocsView(props: {
   if (schemas.length > 0) {
     titles.push(t("supportedSchemas"));
   }
-  const demoHeight = wide ? 460 : 280;
+  // The panel's height plus the playback bar's (78 px).
+  const demoHeight = wide ? 540 : 360;
   const demoPlaceholder = <div style={{ height: demoHeight + 30 }} />;
   const demoView = entry.docs.demo != undefined && (
     <div ref={demoRef} className={wide ? classes.demoAside : classes.demoAnchor}>

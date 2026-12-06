@@ -8,6 +8,7 @@ import { renderHook } from "@testing-library/react";
 import type { Mock } from "vitest";
 
 import { useAppConfigurationValue } from "@digitalis/suite-base/hooks";
+import WorkspaceContextProvider from "@digitalis/suite-base/providers/WorkspaceContextProvider";
 import RosTimeBuilder from "@digitalis/suite-base/testing/builders/RosTimeBuilder";
 import MockBroadcastChannel from "@digitalis/suite-base/util/broadcast/MockBroadcastChannel";
 
@@ -39,7 +40,9 @@ describe("useDirectionalSeek", () => {
       currentTime,
     });
 
-    const { result } = renderHook(() => useDirectionalSeek({ seek, getTimeInfo, playUntil }));
+    const { result } = renderHook(() => useDirectionalSeek({ seek, getTimeInfo, playUntil }), {
+      wrapper: WorkspaceContextProvider,
+    });
     return {
       seekForward: result.current.seekForwardAction,
       seekBackward: result.current.seekBackwardAction,

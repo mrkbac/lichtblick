@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { PanelDemo } from "@digitalis/suite-base/components/PanelDocs/PanelDocs";
-import { worldFixture } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
+import { world } from "@digitalis/suite-base/components/PanelDocs/demoWorld";
 
 import type { WatchConfig } from "./config";
 import { DEMO_POSITION, DEMO_SPEED } from "./docs";
@@ -15,7 +15,7 @@ const config: Partial<WatchConfig> = {
 
 const demo: PanelDemo = {
   caption: "The demo robot's speed and position after its lap of the yard.",
-  fixture: worldFixture(),
+  data: world(),
   config,
 };
 export default demo;

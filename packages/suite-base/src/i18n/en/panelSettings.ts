@@ -6,6 +6,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 export const panelSettings = {
+  closeSettings: "Close settings",
   currentSettingsPanelName: "{{title}} panel settings",
   importOrExportSettings: "Import/export settings",
   importOrExportSettingsWithEllipsis: "Import/export settings…",

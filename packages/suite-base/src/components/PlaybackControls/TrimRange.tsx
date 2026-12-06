@@ -15,7 +15,7 @@ import { makeStyles } from "tss-react/mui";
 import { useLatest } from "@digitalis/hooks";
 import {
   shiftRange,
-  useTrimStore,
+  useTrimStoreApi,
 } from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
 import {
   useMessagePipeline,
@@ -128,6 +128,7 @@ function useRecordingBounds(): { start: bigint; end: bigint } | undefined {
 /** The trim range on the timeline, or the whole recording if none is set yet. */
 function useTrimRange() {
   const bounds = useRecordingBounds();
+  const useTrimStore = useTrimStoreApi();
   const start = useTrimStore((state) => state.start) ?? bounds?.start;
   const end = useTrimStore((state) => state.end) ?? bounds?.end;
   return { bounds, start, end };
@@ -151,6 +152,7 @@ type OverlayProps = {
 export function TrimRangeOverlay({ sliderRef, onSeek }: OverlayProps): React.JSX.Element | null {
   const { classes, cx } = useStyles();
   const { t } = useTranslation("exportRecording");
+  const useTrimStore = useTrimStoreApi();
   const editing = useTrimStore((state) => state.editing);
   const setRange = useTrimStore((state) => state.setRange);
   const bounds = useRecordingBounds();
@@ -240,7 +242,15 @@ export function TrimRangeOverlay({ sliderRef, onSeek }: OverlayProps): React.JSX
       slider.removeEventListener("pointerleave", onLeave);
       slider.classList.remove(classes.grab, classes.grabbing);
     };
-  }, [editing, sliderRef, latestBounds, latestOnSeek, classes.grab, classes.grabbing]);
+  }, [
+    editing,
+    sliderRef,
+    latestBounds,
+    latestOnSeek,
+    classes.grab,
+    classes.grabbing,
+    useTrimStore,
+  ]);
 
   if (!bounds || start == undefined || end == undefined) {
     return null;
@@ -350,6 +360,7 @@ export function TrimRangeOverlay({ sliderRef, onSeek }: OverlayProps): React.JSX
 export function TrimBar(): React.JSX.Element | null {
   const { classes } = useStyles();
   const { t } = useTranslation("exportRecording");
+  const useTrimStore = useTrimStoreApi();
   const editing = useTrimStore((state) => state.editing);
   const setRange = useTrimStore((state) => state.setRange);
   const clear = useTrimStore((state) => state.clear);
@@ -425,6 +436,7 @@ export function useTrimKeyHandlers(): {
   "playback.trimIn"?: () => boolean;
   "playback.trimOut"?: () => boolean;
 } {
+  const useTrimStore = useTrimStoreApi();
   const editing = useTrimStore((state) => state.editing);
   const getPlayhead = usePlayheadGetter();
   const getPipeline = useMessagePipelineGetter();
@@ -461,5 +473,5 @@ export function useTrimKeyHandlers(): {
         return true;
       },
     };
-  }, [editing, getPipeline, getPlayhead]);
+  }, [editing, getPipeline, getPlayhead, useTrimStore]);
 }

@@ -32,7 +32,7 @@ import { useTranslation } from "react-i18next";
 import { useExportSource } from "@digitalis/suite-base/components/ExportRecordingDialog/exportSource";
 import {
   clampTimeToCut,
-  useTrimStore,
+  useTrimStoreApi,
 } from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
 import HoverableIconButton from "@digitalis/suite-base/components/HoverableIconButton";
 import KeyListener from "@digitalis/suite-base/components/KeyListener";
@@ -54,7 +54,7 @@ import {
 import { useWorkspaceActions } from "@digitalis/suite-base/context/Workspace/useWorkspaceActions";
 import { PLAYER_CAPABILITIES } from "@digitalis/suite-base/players/constants";
 import { Player, PlayerPresence } from "@digitalis/suite-base/players/types";
-import BroadcastManager from "@digitalis/suite-base/util/broadcast/BroadcastManager";
+import { usePostBroadcast } from "@digitalis/suite-base/util/broadcast/useBroadcast";
 import { shortcutKeyHandlers } from "@digitalis/suite-base/util/keyboardShortcuts";
 
 import { DataSourceInfoButton } from "./DataSourceInfoButton";
@@ -83,6 +83,11 @@ type PlaybackControlsProps = Readonly<{
   playUntil?: Player["playUntil"];
   isPlaying: boolean;
   getTimeInfo: () => { startTime?: Time; endTime?: Time; currentTime?: Time };
+  /**
+   * Where the playback shortcuts listen: the whole page (default), or only the element that holds
+   * these controls, for a workspace that shares the page with another (a guide demo in the app).
+   */
+  keyboardScope?: "page" | "parent";
 }>;
 
 export default function PlaybackControls({
@@ -92,6 +97,7 @@ export default function PlaybackControls({
   playUntil,
   isPlaying,
   getTimeInfo,
+  keyboardScope = "page",
 }: PlaybackControlsProps): React.JSX.Element {
   const presence = useMessagePipeline(selectPlayerPresence);
   const hasLiveHistory = useMessagePipeline(selectHasLiveHistory);
@@ -100,6 +106,7 @@ export default function PlaybackControls({
   const { classes } = useStyles();
   const repeat = useWorkspaceStore(selectPlaybackRepeat);
   const exportSource = useExportSource();
+  const useTrimStore = useTrimStoreApi();
   const cutActive = useTrimStore((state) => state.start != undefined);
   const editingCut = useTrimStore((state) => state.editing);
   const startEditingCut = useTrimStore((state) => state.startEditing);
@@ -117,18 +124,18 @@ export default function PlaybackControls({
   // While a cut is set, seeking outside it lands on its nearest edge.
   const seekInCut = useCallback(
     (time: Time) => {
-      seek(clampTimeToCut(time));
+      seek(clampTimeToCut(time, useTrimStore.getState()));
     },
-    [seek],
+    [seek, useTrimStore],
   );
   const playUntilInCut = useMemo(
     () =>
       playUntil
         ? (time: Time) => {
-            playUntil(clampTimeToCut(time));
+            playUntil(clampTimeToCut(time, useTrimStore.getState()));
           }
         : undefined,
-    [playUntil],
+    [playUntil, useTrimStore],
   );
   /** Start and end of what can be played: the cut, or the whole recording. */
   const getPlayableRange = useCallback((): {
@@ -143,7 +150,7 @@ export default function PlaybackControls({
       end: cut.end != undefined ? fromNanoSec(cut.end) : endTime,
       current: currentTime,
     };
-  }, [getTimeInfo]);
+  }, [getTimeInfo, useTrimStore]);
 
   const toggleCutEditing = useCallback(() => {
     if (editingCut) {
@@ -159,6 +166,7 @@ export default function PlaybackControls({
   const {
     playbackControlActions: { setRepeat },
   } = useWorkspaceActions();
+  const postBroadcast = usePostBroadcast();
 
   const toggleRepeat = useCallback(() => {
     setRepeat((old) => !old);
@@ -170,7 +178,7 @@ export default function PlaybackControls({
     if (isPlaying) {
       pause();
 
-      BroadcastManager.getInstance().postMessage({
+      postBroadcast({
         type: "pause",
         time: current!,
       });
@@ -183,12 +191,12 @@ export default function PlaybackControls({
       }
       play();
 
-      BroadcastManager.getInstance().postMessage({
+      postBroadcast({
         type: "play",
         time: playFrom!,
       });
     }
-  }, [isPlaying, pause, getPlayableRange, play, seek, hasLiveHistory]);
+  }, [isPlaying, pause, getPlayableRange, play, seek, hasLiveHistory, postBroadcast]);
 
   const { seekForwardAction, seekBackwardAction } = useDirectionalSeek({
     seek: seekInCut,
@@ -196,37 +204,54 @@ export default function PlaybackControls({
     playUntil: playUntilInCut,
   });
 
-  const keyDownHandlers = useMemo(
-    () =>
-      shortcutKeyHandlers(PLAYBACK_SHORTCUTS, {
-        "playback.playPause": togglePlayPause,
-        "playback.stepBackward": seekBackwardAction,
-        "playback.stepForward": seekForwardAction,
-        "playback.seekStart": () => {
-          const { start } = getPlayableRange();
-          if (start) {
-            seek(start);
-            BroadcastManager.getInstance().postMessage({ type: "seek", time: start });
+  const keyDownHandlers = useMemo(() => {
+    const handlers = shortcutKeyHandlers(PLAYBACK_SHORTCUTS, {
+      "playback.playPause": togglePlayPause,
+      "playback.stepBackward": seekBackwardAction,
+      "playback.stepForward": seekForwardAction,
+      "playback.seekStart": () => {
+        const { start } = getPlayableRange();
+        if (start) {
+          seek(start);
+          postBroadcast({ type: "seek", time: start });
+        }
+      },
+      "playback.seekEnd": () => {
+        const { end } = getPlayableRange();
+        if (end) {
+          seek(end);
+          postBroadcast({ type: "seek", time: end });
+        }
+      },
+      ...trimKeyHandlers,
+    });
+    if (keyboardScope === "page") {
+      return handlers;
+    }
+    // A key this workspace handled stops here, so the page's own playback bar doesn't also act on it.
+    return Object.fromEntries(
+      Object.entries(handlers).map(([key, handler]) => [
+        key,
+        (event: KeyboardEvent) => {
+          const handled = handler(event);
+          // Not handled (e.g. other modifiers): the page may still use the key.
+          if (handled) {
+            event.stopPropagation();
           }
+          return handled;
         },
-        "playback.seekEnd": () => {
-          const { end } = getPlayableRange();
-          if (end) {
-            seek(end);
-            BroadcastManager.getInstance().postMessage({ type: "seek", time: end });
-          }
-        },
-        ...trimKeyHandlers,
-      }),
-    [
-      getPlayableRange,
-      seek,
-      seekBackwardAction,
-      seekForwardAction,
-      togglePlayPause,
-      trimKeyHandlers,
-    ],
-  );
+      ]),
+    );
+  }, [
+    getPlayableRange,
+    keyboardScope,
+    postBroadcast,
+    seek,
+    seekBackwardAction,
+    seekForwardAction,
+    togglePlayPause,
+    trimKeyHandlers,
+  ]);
 
   const disableControls = presence === PlayerPresence.ERROR;
 
@@ -238,7 +263,7 @@ export default function PlaybackControls({
         seek={seek}
         repeatEnabled={repeat && !hasLiveHistory}
       />
-      <KeyListener global keyDownHandlers={keyDownHandlers} />
+      <KeyListener global={keyboardScope === "page"} keyDownHandlers={keyDownHandlers} />
       <div className={classes.root}>
         <div className={classes.scrubberWrapper}>
           <Scrubber onSeek={seekInCut} />

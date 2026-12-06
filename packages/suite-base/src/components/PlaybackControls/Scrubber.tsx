@@ -18,7 +18,10 @@ import { makeStyles } from "tss-react/mui";
 
 import { useLatest } from "@digitalis/hooks";
 import { CompareTimelineOverlay } from "@digitalis/suite-base/components/Compare/CompareTimelineOverlay";
-import { clampTimeToCut } from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
+import {
+  clampTimeToCut,
+  useTrimStoreApi,
+} from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
 import {
   MessagePipelineContext,
   useMessagePipeline,
@@ -35,7 +38,7 @@ import {
   useSetHoverValue,
 } from "@digitalis/suite-base/context/TimelineInteractionStateContext";
 import { PlayerPresence } from "@digitalis/suite-base/players/types";
-import BroadcastManager from "@digitalis/suite-base/util/broadcast/BroadcastManager";
+import { usePostBroadcast } from "@digitalis/suite-base/util/broadcast/useBroadcast";
 import { randomUUID } from "@digitalis/suite-base/util/randomUUID";
 
 import { EventsOverlay } from "./EventsOverlay";
@@ -84,6 +87,7 @@ export default function Scrubber(props: Props): React.JSX.Element {
   const { classes, cx } = useStyles();
 
   const [hoverComponentId] = useState<string>(() => randomUUID());
+  const postBroadcast = usePostBroadcast();
 
   const startTime = useMessagePipeline(selectStartTime);
   const currentTime = useMessagePipeline(selectCurrentTime);
@@ -103,6 +107,7 @@ export default function Scrubber(props: Props): React.JSX.Element {
   const latestHoverInfo = useLatest(hoverInfo);
   const thumbnail = useScrubPreview(hoverInfo?.stamp);
 
+  const trim = useTrimStoreApi();
   const latestStartTime = useLatest(startTime);
   const latestEndTime = useLatest(endTime);
 
@@ -116,14 +121,15 @@ export default function Scrubber(props: Props): React.JSX.Element {
           latestStartTime.current,
           fromSec(fraction * toSec(subtractTimes(latestEndTime.current, latestStartTime.current))),
         ),
+        trim.getState(),
       );
       onSeek(timeToSeek);
-      BroadcastManager.getInstance().postMessage({
+      postBroadcast({
         type: "seek",
         time: timeToSeek,
       });
     },
-    [onSeek, latestEndTime, latestStartTime],
+    [onSeek, latestEndTime, latestStartTime, postBroadcast, trim],
   );
 
   const onHoverOver = useCallback(

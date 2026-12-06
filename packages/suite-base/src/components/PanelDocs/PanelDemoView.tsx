@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Button, Typography } from "@mui/material";
-import { memo, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { makeStyles } from "tss-react/mui";
 
 import { useAsync } from "@digitalis/hooks";
-import {
-  EmbeddedPanelContext,
-  type EmbeddedPanel,
-} from "@digitalis/suite-base/components/PanelToolbar/EmbeddedPanelContext";
-import type { PanelComponent, PanelInfo } from "@digitalis/suite-base/context/PanelCatalogContext";
-import PanelSetup, {
-  type Fixture,
-  PanelSetupHighlightContext,
-} from "@digitalis/suite-base/stories/PanelSetup";
+import EmbeddedWorkspace, {
+  type EmbeddedLayout,
+} from "@digitalis/suite-base/components/Embed/EmbeddedWorkspace";
+import { SettingsHighlightPickerContext } from "@digitalis/suite-base/components/SettingsTreeEditor/settingsHighlight";
+import type { PanelInfo } from "@digitalis/suite-base/context/PanelCatalogContext";
 
 import { stepSettingsPaths, type DemoTask, type PanelDemo } from "./PanelDocs";
+import { createDemoPlayer } from "./demoPlayer";
 
 const useStyles = makeStyles()((theme) => ({
   figure: { margin: 0 },
@@ -37,26 +34,26 @@ const useStyles = makeStyles()((theme) => ({
   },
 }));
 
-/**
- * The panel and its settings in their own mock layout and player, so nothing touches the user's
- * layout. Memoized: the mock player sends its messages again whenever it re-renders.
- */
-const DemoPanel = memo(function DemoPanel(props: {
-  Panel: PanelComponent;
-  childId: string;
-  fixture: Fixture;
-  includeSettings: boolean;
-}): React.JSX.Element {
-  const { Panel, childId, fixture, includeSettings } = props;
-  return (
-    <PanelSetup fixture={fixture} includeSettings={includeSettings} settingsWidth={280}>
-      <Panel childId={childId} />
-    </PanelSetup>
-  );
-});
+/** The demo's layout: its panel, with any panels it shows beside it to the right. */
+function demoLayout(
+  demo: PanelDemo,
+  childId: string,
+  taskConfig: Record<string, unknown> | undefined,
+): EmbeddedLayout {
+  const beside = Object.keys(demo.beside ?? {});
+  return {
+    configById: { ...demo.beside, [childId]: { ...demo.config, ...taskConfig } },
+    layout:
+      beside.length === 0
+        ? { panels: [childId] }
+        : { direction: "row", children: [childId, ...beside].map((id) => ({ panels: [id] })) },
+    globalVariables: demo.globalVariables,
+  };
+}
 
 /**
- * The real panel on the demo's synthetic data. Showing a task switches to the task's config and
+ * The real panel on the demo's sample data, in a workspace of its own (its own player and
+ * layout), so nothing touches the user's layout. Showing a task switches to the task's config and
  * highlights the settings row each step names, one step at a time.
  */
 export default function PanelDemoView(props: {
@@ -73,39 +70,20 @@ export default function PanelDemoView(props: {
   const { info, load, shown, height, onReset, onReady, hasSettings } = props;
   const { classes } = useStyles();
   const { t } = useTranslation("panelToolbar");
-  // The panel's settings button hides them, giving the panel the whole frame.
-  const [includeSettings, setIncludeSettings] = useState(hasSettings);
-  const embedded = useMemo(
-    (): EmbeddedPanel => ({
-      toggleSettings: () => {
-        setIncludeSettings((value) => !value);
-      },
-    }),
-    [],
-  );
-  // A task's steps point at its settings rows: show them.
-  const shownRun = shown?.run;
-  useEffect(() => {
-    if (shownRun != undefined && hasSettings) {
-      setIncludeSettings(true);
-    }
-  }, [shownRun, hasSettings]);
+  // The panel's own module too, so a task's steps don't run while the panel is still loading.
   const loaded = useAsync(async () => {
-    const [demo, panel] = await Promise.all([load(), info.module()]);
-    return { demo: demo.default, Panel: panel.default };
-  }, [info, load]);
+    const [demoModule] = await Promise.all([load(), info.module()]);
+    return demoModule.default;
+  }, [load, info]);
 
   const childId = `${info.type}!demo`;
   const taskConfig = shown?.config;
-  const fixture = useMemo((): Fixture | undefined => {
-    const demo = loaded.value?.demo;
-    return (
-      demo && {
-        ...demo.fixture,
-        savedProps: { [childId]: { ...demo.config, ...taskConfig } },
-      }
-    );
-  }, [loaded.value, childId, taskConfig]);
+  const demo = loaded.value;
+  const layout = useMemo(
+    () => (demo ? demoLayout(demo, childId, taskConfig) : undefined),
+    [demo, childId, taskConfig],
+  );
+  const createPlayer = useCallback(() => createDemoPlayer(demo?.data ?? {}), [demo]);
 
   const steps = shown?.steps;
   const step = shown?.step ?? 0;
@@ -117,7 +95,7 @@ export default function PanelDemoView(props: {
     [steps, step],
   );
 
-  const ready = loaded.value != undefined;
+  const ready = demo != undefined;
   useEffect(() => {
     if (ready) {
       onReady();
@@ -133,29 +111,27 @@ export default function PanelDemoView(props: {
       </div>
     );
   }
-  if (!loaded.value || !fixture) {
+  if (!demo || !layout) {
     return <div className={classes.frame} style={{ height }} />;
   }
   return (
     <figure className={classes.figure}>
       <div className={classes.frame} style={{ height }}>
-        <EmbeddedPanelContext.Provider value={embedded}>
-          <PanelSetupHighlightContext.Provider value={highlight}>
-            {/* Keyed: a new task's config needs a fresh mock player. */}
-            <DemoPanel
-              key={shown?.run ?? 0}
-              Panel={loaded.value.Panel}
-              childId={childId}
-              fixture={fixture}
-              includeSettings={includeSettings}
-            />
-          </PanelSetupHighlightContext.Provider>
-        </EmbeddedPanelContext.Provider>
+        <SettingsHighlightPickerContext.Provider value={highlight}>
+          {/* Keyed: showing a task starts over with the task's config. */}
+          <EmbeddedWorkspace
+            key={shown?.run ?? 0}
+            createPlayer={createPlayer}
+            layout={layout}
+            settingsOpen={hasSettings}
+            startTime={demo.data.currentTime}
+          />
+        </SettingsHighlightPickerContext.Provider>
       </div>
       <figcaption className={classes.caption}>
         <Typography variant="caption" color="text.secondary">
           {shown == undefined
-            ? loaded.value.demo.caption
+            ? demo.caption
             : step < shown.steps.length
               ? t("demoStep", {
                   task: shown.title,

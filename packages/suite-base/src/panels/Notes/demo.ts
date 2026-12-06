@@ -19,7 +19,7 @@ const config: NotesConfig = {
 
 const demo: PanelDemo = {
   caption: "A note for the demo robot's test run: a checklist.",
-  fixture: {},
+  data: {},
   config,
 };
 export default demo;

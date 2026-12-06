@@ -293,6 +293,10 @@ export function makeConfig(
         // worker needed ~20 before it could open a file. Such a worker stays one file, at the cost
         // of its own copy of the code it shares; its lazy imports are still separate chunks.
         chunks: (chunk) => !chunk.canBeInitial() && chunk.name?.endsWith("-worker") !== true,
+        // On (the production default), a module that two runtimes (the page, a worker) use
+        // differently (other exports) is split once per runtime: three.js and chart.js had two
+        // copies each.
+        usedExports: false,
       },
     },
     node: {

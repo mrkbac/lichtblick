@@ -25,6 +25,7 @@ import { PanelWindowContext } from "@digitalis/suite-base/components/PanelWindow
 import SettingsTreeEditor from "@digitalis/suite-base/components/SettingsTreeEditor";
 import {
   SettingsHighlightContext,
+  SettingsHighlightPickerContext,
   useSettingsHighlight,
 } from "@digitalis/suite-base/components/SettingsTreeEditor/settingsHighlight";
 import { ShareJsonModal } from "@digitalis/suite-base/components/ShareJsonModal";
@@ -177,9 +178,10 @@ export default function PanelSettings({
 
   const [config, , extensionSettings] = useConfigById(selectedPanelId);
   // A row the agent points at: open its parents so it can scroll there.
-  const highlightPath = useSettingsHighlight((state) =>
+  const storeHighlightPath = useSettingsHighlight((state) =>
     state.panelId != undefined && state.panelId === selectedPanelId ? state.path : undefined,
   );
+  const pickHighlight = useContext(SettingsHighlightPickerContext);
   const messagePipelineState = useMessagePipelineGetter();
 
   const storedSettingsTreeSelector = useCallback(
@@ -211,6 +213,8 @@ export default function PanelSettings({
        */
     ],
   );
+  const highlightPath =
+    storeHighlightPath ?? (settingsTree ? pickHighlight?.(settingsTree.nodes) : undefined);
 
   const resetToDefaults = useCallback(() => {
     if (selectedPanelId) {

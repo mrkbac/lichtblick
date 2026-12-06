@@ -7,3 +7,6 @@
 # does the same in the browser, since the service worker answers navigations first.
 /:org/view   /   302
 /:org/view/  /   302
+
+# The embed page loads its scripts relative to /, so drop a trailing slash.
+/embed/  /embed  301

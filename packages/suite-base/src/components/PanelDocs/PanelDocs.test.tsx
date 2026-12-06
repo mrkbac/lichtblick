@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Mock } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
+import type { EmbeddedWorkspaceProps } from "@digitalis/suite-base/components/Embed/EmbeddedWorkspace";
 import {
   DEMO_STEP_MS,
   PanelDocs,
@@ -16,14 +17,12 @@ import {
   usePanelGuideStore,
 } from "@digitalis/suite-base/components/PanelDocs/PanelGuide";
 import PanelCatalogContext, { PanelInfo } from "@digitalis/suite-base/context/PanelCatalogContext";
-import type { Fixture } from "@digitalis/suite-base/stories/PanelSetup";
 import ThemeProvider from "@digitalis/suite-base/theme/ThemeProvider";
 
-// The demo's panel setup, reduced to the config it would give the panel.
-vi.mock("@digitalis/suite-base/stories/PanelSetup", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  default: (props: { fixture: Fixture }) => (
-    <pre data-testid="demo-config">{JSON.stringify(props.fixture.savedProps)}</pre>
+// The demo's workspace, reduced to the panel configs it would start with.
+vi.mock("@digitalis/suite-base/components/Embed/EmbeddedWorkspace", () => ({
+  default: (props: EmbeddedWorkspaceProps) => (
+    <pre data-testid="demo-config">{JSON.stringify(props.layout.configById)}</pre>
   ),
 }));
 
@@ -191,7 +190,7 @@ describe("PanelGuide", () => {
     const demoPanel = panel("Chart", {
       intro: "Draws lines.",
       demo: async () => ({
-        default: { caption: "Sample data.", fixture: {}, config: { mode: "time", width: 1 } },
+        default: { caption: "Sample data.", data: {}, config: { mode: "time", width: 1 } },
       }),
       tasks: [
         { title: "Read the docs", steps: ["Scroll."] },

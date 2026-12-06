@@ -168,14 +168,23 @@ export default function MockCurrentLayoutProvider({
     [performAction, setCurrentLayout, updateSharedPanelState],
   );
 
+  const selectedPanelIds = useRef<readonly string[]>([]);
+  const selectedPanelIdsListeners = useRef(new Set<(_: readonly string[]) => void>());
   const value: ICurrentLayout = useShallowMemo({
     addLayoutStateListener,
     removeLayoutStateListener,
-    addSelectedPanelIdsListener: useCallback(() => {}, []),
-    removeSelectedPanelIdsListener: useCallback(() => {}, []),
-    getSelectedPanelIds: useCallback(() => [], []),
-    setSelectedPanelIds: useCallback(() => {
-      // no-op
+    addSelectedPanelIdsListener: useCallback((listener: (_: readonly string[]) => void) => {
+      selectedPanelIdsListeners.current.add(listener);
+    }, []),
+    removeSelectedPanelIdsListener: useCallback((listener: (_: readonly string[]) => void) => {
+      selectedPanelIdsListeners.current.delete(listener);
+    }, []),
+    getSelectedPanelIds: useCallback(() => selectedPanelIds.current, []),
+    setSelectedPanelIds: useCallback<ICurrentLayout["setSelectedPanelIds"]>((ids) => {
+      selectedPanelIds.current = typeof ids === "function" ? ids(selectedPanelIds.current) : ids;
+      for (const listener of [...selectedPanelIdsListeners.current]) {
+        listener(selectedPanelIds.current);
+      }
     }, []),
     actions,
   });

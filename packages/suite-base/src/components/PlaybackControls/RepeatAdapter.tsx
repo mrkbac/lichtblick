@@ -8,7 +8,7 @@
 import { compare, fromNanoSec, Time, toNanoSec } from "@foxglove/rostime";
 import { useLayoutEffect } from "react";
 
-import { useTrimStore } from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
+import { useTrimStoreApi } from "@digitalis/suite-base/components/ExportRecordingDialog/trimStore";
 import {
   MessagePipelineContext,
   useMessagePipeline,
@@ -36,6 +36,7 @@ export function RepeatAdapter(props: RepeatAdapterProps): React.JSX.Element {
   const { play, pause, seek, repeatEnabled } = props;
 
   const activeData = useMessagePipeline(activeDataSelector);
+  const useTrimStore = useTrimStoreApi();
   const cutStart = useTrimStore((state) => state.start);
   const cutEnd = useTrimStore((state) => state.end);
 
